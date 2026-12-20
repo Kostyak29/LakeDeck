@@ -398,10 +398,10 @@ mod tests {
 
     #[test]
     fn normalize_repo_variants() {
-        assert_eq!(normalize_github_repo("Kostyak29/Macropad-Lake").unwrap(), "Kostyak29/Macropad-Lake");
+        assert_eq!(normalize_github_repo("Kostyak29/LakeDeck").unwrap(), "Kostyak29/LakeDeck");
         assert_eq!(
-            normalize_github_repo("https://github.com/Kostyak29/Macropad-Lake.git").unwrap(),
-            "Kostyak29/Macropad-Lake"
+            normalize_github_repo("https://github.com/Kostyak29/LakeDeck.git").unwrap(),
+            "Kostyak29/LakeDeck"
         );
         assert!(normalize_github_repo("invalid").is_err());
         assert!(normalize_github_repo("../evil/repo").is_err());
@@ -449,7 +449,7 @@ mod tests {
     #[test]
     fn sanitize_blocks_traversal() {
         assert_eq!(sanitize_filename("../../evil & file.exe"), "evil___file.exe");
-        assert!(is_allowed_github_url("https://github.com/Kostyak29/Macropad-Lake/releases/download/v1.2.0/a.exe"));
+        assert!(is_allowed_github_url("https://github.com/Kostyak29/LakeDeck/releases/download/v1.2.0/a.exe"));
         assert!(!is_allowed_github_url("https://evil.example.com/a.exe"));
     }
 }

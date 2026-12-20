@@ -8,9 +8,9 @@ DIY 3×3 USB macropad built on **RP2040-Zero**, **SSD1315 128×64 OLED** (yellow
 |---|---|
 | `lake-deck/` | Tauri v2 + React + Rust desktop app (**LAKE Deck** v1.2.0) |
 | `firmware/` | CircuitPython 11 + KMK firmware (`boot.py`, `code.py`, `lake_host.py`, `lake_rgb.py`) & offline `LAKE_Studio.html` |
-| `lake-macropad-3x3/` | KiCad 8 schematic & 70×50 mm perfboard PCB layout |
-| `exports/` | 3D CAD exports (`.stl`, `.step`, `.gltf`) and `print_ready/` slicer files (including TPU feet) |
-| `renders/` | Enclosure renders |
+| `scheme/` | KiCad 8 schematic & 70×50 mm perfboard PCB layout |
+| `3D_models/` | Print-ready 3D CAD files (`.stl`, `.3mf`) including case, bezel, diffuser, TPU feet, knob & USB cover |
+| `renders/` | Latest V2 enclosure renders |
 | `ARCHITECTURE.md` | Desktop app architecture overview |
 | `HARDWARE_PROTOCOL.md` | USB CDC framed binary protocol between host & RP2040 |
 | `.github/workflows/release.yml` | Automated release build for Windows (`.exe` / `.msi`), macOS (`.dmg`), Linux (`.AppImage` / `.deb`), and RP2040 firmware `.zip` |

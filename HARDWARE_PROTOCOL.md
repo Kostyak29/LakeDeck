@@ -1,10 +1,10 @@
 # LAKE Macropad 3×3 — Hardware Audit & Wire Protocol (`LAKE Host Protocol v1`)
 
 Документ описує точну апаратну конфігурацію **LAKE Macropad 3×3**, підтверджену за файлами проєкту:
-- [`lake-macropad-3x3/lake-macropad-3x3.kicad_sch`](lake-macropad-3x3/lake-macropad-3x3.kicad_sch)
-- [`lake-macropad-3x3/lake-macropad-3x3.kicad_pcb`](lake-macropad-3x3/lake-macropad-3x3.kicad_pcb) (rev 2.1, 70×50 мм перфборд)
-- [`firmware/boot.py`](firmware/boot.py), [`firmware/code.py`](firmware/code.py), [`firmware/config.json`](firmware/config.json)
-- 3D-рендери [`renders/v2_angled_top.png`](renders/v2_angled_top.png), [`renders/v2_with_bezel_front.png`](renders/v2_with_bezel_front.png)
+- [`scheme/lake-macropad-3x3.kicad_sch`](scheme/lake-macropad-3x3.kicad_sch)
+- [`scheme/lake-macropad-3x3.kicad_pcb`](scheme/lake-macropad-3x3.kicad_pcb) (rev 2.1, 70×50 мм перфборд)
+- [`firmware/boot.py`](firmware/boot.py), [`firmware/code.py`](firmware/code.py), [`firmware/lake_host.py`](firmware/lake_host.py), [`firmware/lake_rgb.py`](firmware/lake_rgb.py), [`firmware/config.json`](firmware/config.json)
+- 3D-рендери [`renders/v2_diffuser_08_iso.png`](renders/v2_diffuser_08_iso.png), [`renders/v2_diffuser_08_top.png`](renders/v2_diffuser_08_top.png)
 
 ---
 
@@ -15,7 +15,7 @@
 | **MCU** | Waveshare **RP2040-Zero** (USB-C FS 12 Mbps, CircuitPython + KMK) | — | USB `5V` → `3V3` LDO | Усередині корпусу |
 | **USB ID** | `manufacturer="LAKE DIY"`, `product="LAKE Macropad 3x3"` | RP2040 USB (default VID `0x2E8A` / CircuitPython `0x239A`) | — | Задня стінка USB-C |
 | **Кнопки 3×3** | 9× MX-свічів, **direct-pin без діодів**, active-low (`INPUT_PULLUP`), без вбудованих LCD | `GP3..GP11` (`KEY_1..KEY_9` → `GND`) | — | **Ліва частина** (`K1..K3` верхній ряд, `K4..K6` середній, `K7..K9` нижній) |
-| **Енкодер** | 1× **EC11** з кнопкою | `A=GP12`, `B=GP13`, `SW=GP14` (`C`/`S2` → `GND`) | — | **Справа зверху** (над OLED) |
+| **Енкодер** | 1× **EC11** з кнопкою | `A=GP13`, `B=GP12` (переставлені відносно схеми), `SW=GP14` (`C`/`S2` → `GND`) | — | **Справа зверху** (над OLED) |
 | **OLED дисплей** | 1× **0.96" SSD1315** (SSD1306-сумісний), I2C0 `0x3C`, **128×64, 1-bit monochrome**, двозонний | `SDA=GP0`, `SCL=GP1` | `+3V3` | **Справа знизу** (під енкодером) |
 | **RGB кільце** | **WS2812B** (4-pin: `5V`, `DI`, `GND`, `DO`); за замовчуванням **24 LED** (конфігурується в Settings: `16`/`24`/custom) | `DI=GP2` | `+5V` | Під свічами (кільце) |
 | **Вільні GPIO** | — | `GP15`, `GP26`, `GP27`, `GP28`, `GP29` | — | Резерв |
@@ -30,18 +30,18 @@
   - Індекс байта: `idx = (y / 8) * 128 + x`, маска біта: `1 << (y % 8)`.
 
 ### Розходження кількості LED (`24` vs `16`)
-У `lake-macropad-3x3.kicad_sch` (`WCMCU-2812B-24`), `firmware/code.py` (`num_pixels=24`) і `firmware/README.md` зафіксовано **24 LED**, тоді як у `ref_models/ring/` збережено 3D-модель `Neopixel WS2812B Ring 16 Pixel.STEP`. За замовчуванням використовується **24 LED**, а у Settings додатку передбачено перемикач кількості світлодіодів.
+У `scheme/lake-macropad-3x3.kicad_sch` (`WCMCU-2812B-24`), `firmware/code.py` (`num_pixels=24`) і `firmware/README.md` зафіксовано **24 LED**, тоді як у `ref_models/ring/` збережено 3D-модель `Neopixel WS2812B Ring 16 Pixel.STEP`. За замовчуванням використовується **24 LED**, а у Settings додатку передбачено перемикач кількості світлодіодів.
 
 ---
 
 ## 2. Транспорт: Dual-Mode USB CDC Data (`LAKE Host Protocol v1`)
 
 Прошивка підтримує два режими без перезавантаження:
-1. **`STANDALONE` (KMK Fallback):** якщо хост-додаток не підключений або heartbeat не надходить понад **5.0 с**, плата працює як автономна USB HID клавіатура за файлом `config.json` (і опціонально `oled.bmp`).
+1. **`STANDALONE` (KMK Fallback):** якщо хост-додаток не підключений або heartbeat не надходить понад **12.0 с**, плата працює як автономна USB HID клавіатура за файлом `config.json` (і опціонально `oled.bmp`).
 2. **`HOST` (Live Mode):** при підключенні **LAKE Deck** через другий USB CDC порт (`usb_cdc.data`, `console=True, data=True` у `boot.py`) хост надсилає `SET_MODE(1)` та підтримує heartbeat `PING` кожні 2 с. У цьому режимі:
    - плата **не генерує** власні HID-клавіші, а шле сирі події натискань/енкодера хосту;
    - хост у реальному часі транслює кадри OLED (повні або delta-сторінки), яскравість, сон, фліп та налаштування RGB;
-   - при закритті додатку або відключенні кабелю (>5 с без RX) прошивка автоматично повертається в `STANDALONE`.
+   - при закритті додатку або відключенні кабелю (>12 с без RX) прошивка автоматично повертається в `STANDALONE`.
 
 ### Формат пакету
 
@@ -62,7 +62,7 @@
 
 | Opcode | Назва | Payload | Опис |
 |---|---|---|---|
-| `0x01` | `PING` | порожній (`0 B`) | Heartbeat; скидає 5-секундний watchdog |
+| `0x01` | `PING` | порожній (`0 B`) | Heartbeat; скидає 12-секундний watchdog |
 | `0x02` | `GET_INFO` | порожній (`0 B`) | Запит опису пристрою (`INFO`) |
 | `0x03` | `SET_MODE` | `[mode: u8]` | `0 = STANDALONE`, `1 = HOST` (вимикає `autoreload`, щоб запис наліту на `CIRCUITPY` не перезавантажував плату) |
 | `0x04` | `MARK_CONFIG_DIRTY` | порожній (`0 B`) | Позначає, що `config.json` / `oled.bmp` / `lake_state.json` оновлено на flash |
@@ -110,7 +110,7 @@ RP2040-Zero має ~1 МБ FAT-розділ `CIRCUITPY` (~567 KiB вільно).
 - `config.json` — автономний KMK-конфіг (усі сторінки/шари активного профілю, sticky-кнопки, модифікатори, `rgb.led_count`, `oled.brightness`, `oled.flip`, `oled.mode`).
 - `oled.bmp` — нестиснутий **1-bit Windows BMP (128×64, 1086 B)**, сумісний із `displayio.OnDiskBitmap`.
 
-Потік безперервної роботи: у `HOST` режимі прошивка вимикає `supervisor.runtime.autoreload`, хост із debounce 750 мс записує оновлення на `CIRCUITPY` і шле `CMD_MARK_CONFIG_DIRTY (0x04)`. При закритті додатку або таймауті heartbeat (>5 с) прошивка відновлює `autoreload = True` і виконує один чистий `supervisor.reload()`, підтягуючи новий автономний конфіг.
+Потік безперервної роботи (zero-reboot): прошивка тримає `supervisor.runtime.autoreload = False`, тому запис файлів на `CIRCUITPY` ніколи не перезавантажує плату. Після редагування (trailing debounce 2000 мс) хост шле оновлений `config.json` прямо в RAM командою `KMK_CFG_CHUNK (0x05)` і паралельно оновлює `lake_state.json`, `config.json` та `oled.bmp` на flash. При закритті додатку або таймауті heartbeat (>12 с) прошивка без перезавантаження повертає GP0/GP1 дисплею KMK та працює з уже оновленим конфігом у RAM.
 
 ---
 

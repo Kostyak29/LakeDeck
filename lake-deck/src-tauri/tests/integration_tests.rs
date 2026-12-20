@@ -487,6 +487,7 @@ mod tests {
         // Seed existing firmware + user state
         std::fs::write(mount.join("code.py"), b"# old code").unwrap();
         std::fs::write(mount.join("lake_host.py"), b"# old host").unwrap();
+        std::fs::write(mount.join("lake_rgb.py"), b"# old rgb").unwrap();
         std::fs::write(mount.join("lake_state.json"), b"{\"keep\":\"yes\"}").unwrap();
 
         {
@@ -497,6 +498,8 @@ mod tests {
             zw.write_all(b"# new code v1.2").unwrap();
             zw.start_file("firmware/lake_host.py", opts).unwrap();
             zw.write_all(b"# new host v1.2").unwrap();
+            zw.start_file("firmware/lake_rgb.py", opts).unwrap();
+            zw.write_all(b"# new rgb v1.2").unwrap();
             zw.start_file("firmware/lake_state.json", opts).unwrap();
             zw.write_all(b"{\"overwrite\":\"NO\"}").unwrap();
             zw.start_file("__MACOSX/._code.py", opts).unwrap();
@@ -507,14 +510,18 @@ mod tests {
         let prev = inspect_firmware_zip(&zip_path).unwrap();
         assert!(prev.valid);
         assert_eq!(prev.stripped_prefix.as_deref(), Some("firmware"));
-        assert_eq!(prev.files.len(), 2);
+        assert_eq!(prev.files.len(), 3);
         assert_eq!(prev.skipped_protected, vec!["lake_state.json".to_string()]);
 
         let rep = flash_firmware_zip(&mount, &zip_path, &backups).unwrap();
-        assert_eq!(rep.files_written, 2);
-        assert!(rep.backup_path.is_some());
+        assert_eq!(rep.files_written, 3);
+        let bp = rep.backup_path.expect("backup zip should be created");
+        let bz = zip::ZipArchive::new(std::fs::File::open(bp).unwrap()).unwrap();
+        let backed_up: Vec<String> = bz.file_names().map(String::from).collect();
+        assert!(backed_up.contains(&"lake_rgb.py".to_string()));
         assert_eq!(std::fs::read_to_string(mount.join("code.py")).unwrap(), "# new code v1.2");
         assert_eq!(std::fs::read_to_string(mount.join("lake_host.py")).unwrap(), "# new host v1.2");
+        assert_eq!(std::fs::read_to_string(mount.join("lake_rgb.py")).unwrap(), "# new rgb v1.2");
         assert_eq!(
             std::fs::read_to_string(mount.join("lake_state.json")).unwrap(),
             "{\"keep\":\"yes\"}",

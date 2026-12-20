@@ -48,8 +48,20 @@ pub fn detect_circuitpy_mount() -> Option<PathBuf> {
     }
     #[cfg(target_os = "windows")]
     {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Storage::FileSystem::GetDriveTypeW;
+        const DRIVE_REMOVABLE: u32 = 2;
+
         for letter in b'D'..=b'Z' {
-            let p = PathBuf::from(format!("{}:\\", letter as char));
+            let root = format!("{}:\\", letter as char);
+            let wide: Vec<u16> = std::ffi::OsStr::new(&root)
+                .encode_wide()
+                .chain(std::iter::once(0))
+                .collect();
+            if unsafe { GetDriveTypeW(wide.as_ptr()) } != DRIVE_REMOVABLE {
+                continue;
+            }
+            let p = PathBuf::from(&root);
             if p.join("boot_out.txt").exists() && p.join("code.py").exists() {
                 return Some(p);
             }
@@ -813,7 +825,7 @@ pub fn flash_firmware_zip(
     let SanitizedFirmwareZip { selected, .. } = sanitize_zip_entries(zip_path)?;
 
     // Backup existing core firmware scripts into backups_dir before overwriting
-    let core_files = ["boot.py", "code.py", "lake_host.py"];
+    let core_files = ["boot.py", "code.py", "lake_host.py", "lake_rgb.py"];
     let mut backup_path_out: Option<String> = None;
     let existing_core: Vec<&str> = core_files
         .iter()

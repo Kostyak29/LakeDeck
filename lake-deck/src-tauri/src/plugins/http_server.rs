@@ -59,11 +59,19 @@ pub async fn start_http_server(preferred_port: u16, state: HttpApiState) -> u16 
     port
 }
 
+fn is_safe_rel_path(rel: &str) -> bool {
+    !rel.is_empty()
+        && !rel.contains("..")
+        && !rel.starts_with('/')
+        && !rel.starts_with('\\')
+        && !rel.contains(':')
+}
+
 async fn serve_plugin_asset(
     State(st): State<HttpApiState>,
     Path((uuid, rel_path)): Path<(String, String)>,
 ) -> Response {
-    if rel_path.contains("..") {
+    if !is_safe_rel_path(&rel_path) {
         return (StatusCode::FORBIDDEN, "Forbidden").into_response();
     }
     let Some(plugin) = st.plugins.installed.get(&uuid) else {
@@ -97,6 +105,9 @@ async fn serve_property_inspector(
     let Some(pi_rel) = plugin.manifest.resolve_pi_path(action_uuid) else {
         return Html("<html><body style='background:#161422;color:#9892b0;font-family:monospace;padding:16px'>No Property Inspector for this action.</body></html>").into_response();
     };
+    if !is_safe_rel_path(&pi_rel) {
+        return (StatusCode::FORBIDDEN, "Forbidden").into_response();
+    }
     let full = plugin.dir.join(pi_rel.trim_start_matches('/'));
     let Ok(raw_html) = fs::read_to_string(&full) else {
         return (StatusCode::NOT_FOUND, "Property Inspector HTML not found").into_response();

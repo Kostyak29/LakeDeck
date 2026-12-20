@@ -15,7 +15,7 @@ tools/
 ref_models/
 
 # KiCad local history
-lake-macropad-3x3/.history/
+scheme/.history/
 
 # Packaged firmware archives (attached to GitHub Releases)
 firmware/*.zip

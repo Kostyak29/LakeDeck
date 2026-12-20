@@ -740,13 +740,15 @@ pub fn clear_slot(
     svc.store
         .set_slot(slot_index, SlotConfig::Empty)
         .map_err(|e| e.to_string())?;
-    svc.store
-        .update(|st| {
-            if let Some(p) = st.profiles.iter_mut().find(|p| p.id == st.active_profile_id) {
-                p.sticky_slots.remove(&slot_index);
-            }
-        })
-        .map_err(|e| e.to_string())?;
+    if svc.store.folder_stack().is_empty() {
+        svc.store
+            .update(|st| {
+                if let Some(p) = st.profiles.iter_mut().find(|p| p.id == st.active_profile_id) {
+                    p.sticky_slots.remove(&slot_index);
+                }
+            })
+            .map_err(|e| e.to_string())?;
+    }
     after_mutation(&app, &svc, false);
     Ok(build_snapshot(&svc))
 }
@@ -1174,16 +1176,32 @@ pub async fn ota_download_app_update(
         .map_err(|e| e.to_string())?;
     let dest_str = dest.to_string_lossy().to_string();
     #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").arg(&dest).spawn();
+    std::process::Command::new("open")
+        .arg(&dest)
+        .spawn()
+        .map_err(|e| format!("Downloaded to {dest_str}, failed to open installer: {e}"))?;
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("cmd")
-            .args(["/C", "start", "", &dest_str])
-            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-            .spawn();
+        let is_msi = dest
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("msi"));
+        let spawn_res = if is_msi {
+            std::process::Command::new("msiexec")
+                .args(["/i", &dest_str])
+                .spawn()
+        } else {
+            std::process::Command::new("explorer.exe")
+                .arg(&dest_str)
+                .spawn()
+        };
+        spawn_res
+            .map_err(|e| format!("Downloaded to {dest_str}, failed to launch installer: {e}"))?;
     }
     #[cfg(target_os = "linux")]
-    let _ = std::process::Command::new("xdg-open").arg(&dest).spawn();
+    std::process::Command::new("xdg-open")
+        .arg(&dest)
+        .spawn()
+        .map_err(|e| format!("Downloaded to {dest_str}, failed to open installer: {e}"))?;
     Ok(format!("Downloaded and opened: {dest_str}"))
 }
