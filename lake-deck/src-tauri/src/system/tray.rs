@@ -24,7 +24,7 @@ pub fn build_tray(
 
     TrayIconBuilder::with_id("lake-tray")
         .icon(icon)
-        .tooltip("LAKE Deck — Macropad 3×3")
+        .tooltip("LakeDeck")
         .menu(&menu)
         .on_menu_event(move |app, event| {
             let id = event.id().as_ref();
@@ -41,6 +41,13 @@ pub fn build_tray(
                 let _ = store_ev.update(|st| st.settings.autostart = !currently);
                 let _ = app.emit("state-updated", ());
                 let _ = rebuild_tray_menu(app, &store_ev, &devices_ev);
+            } else if id == "reboot_pad" {
+                let d_bg = devices_ev.clone();
+                let a_bg = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = d_bg.reboot_macropad().await;
+                    let _ = a_bg.emit("device-status-changed", d_bg.status());
+                });
             } else if id == "quit" {
                 app.exit(0);
             } else if let Some(pid) = id.strip_prefix("profile:") {
@@ -114,10 +121,12 @@ fn create_tray_menu(
         autostart_enabled,
         None::<&str>,
     )?;
+    let reboot_item = MenuItem::with_id(app, "reboot_pad", "Reboot Macropad", true, None::<&str>)?;
     let quit_item = MenuItem::with_id(app, "quit", "Quit LAKE Deck", true, None::<&str>)?;
 
     menu.append(&show_item)?;
     menu.append(&status_item)?;
+    menu.append(&reboot_item)?;
     menu.append(&PredefinedMenuItem::separator(app)?)?;
     menu.append(&prof_sub)?;
     menu.append(&autostart_item)?;

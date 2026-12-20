@@ -1,6 +1,6 @@
 use crate::hardware::protocol::{OLED_FRAME_BYTES, OLED_HEIGHT, OLED_WIDTH};
 use crate::media::dither::{fit_image, rgba_to_1bit_oled, set_oled_pixel};
-use crate::media::fonts::{press_start_2p, resolve_font};
+use crate::media::fonts::{jersey_15, press_start_2p, resolve_font};
 use crate::state::models::{CropMode, DitherAlgorithm, ImageAdjustments, TextAlignVertical, VisualConfig};
 use ab_glyph::{Font, PxScale, ScaleFont};
 use anyhow::{anyhow, Result};
@@ -315,10 +315,23 @@ fn rgba_to_hard_1bit(img: &RgbaImage) -> [u8; OLED_FRAME_BYTES] {
     for y in 0..OLED_HEIGHT {
         for x in 0..OLED_WIDTH {
             let p = img.get_pixel(x as u32, y as u32);
-            if p[0] > 90 || p[1] > 90 || p[2] > 90 {
+            if p[0] > 130 || p[1] > 130 || p[2] > 130 {
                 set_oled_pixel(&mut out, x, y, true);
             }
         }
+    }
+    out
+}
+
+fn trim_to_pixel_width(text: &str, font: &impl Font, scale: PxScale, max_w: i32) -> String {
+    let mut out = String::new();
+    for ch in text.chars() {
+        let mut cand = out.clone();
+        cand.push(ch);
+        if measure_text_width(font, scale, &cand) > max_w {
+            break;
+        }
+        out.push(ch);
     }
     out
 }
@@ -331,6 +344,25 @@ pub fn render_oled_smart_grid(
     font_name: &str,
     header_font_name: &str,
 ) -> [u8; OLED_FRAME_BYTES] {
+    render_oled_smart_grid_with_folders(
+        header,
+        labels,
+        pressed_mask,
+        0,
+        font_name,
+        header_font_name,
+    )
+}
+
+/// Smart 3x3 OLED layout with crisp folder corner markers and pixel-width auto-fit.
+pub fn render_oled_smart_grid_with_folders(
+    header: &str,
+    labels: &[String; 9],
+    pressed_mask: u16,
+    folder_mask: u16,
+    font_name: &str,
+    header_font_name: &str,
+) -> [u8; OLED_FRAME_BYTES] {
     let mut img = RgbaImage::from_pixel(OLED_WIDTH as u32, OLED_HEIGHT as u32, Rgba([0, 0, 0, 255]));
     let white = Rgba([255, 255, 255, 255]);
     let black = Rgba([0, 0, 0, 255]);
@@ -339,8 +371,7 @@ pub fn render_oled_smart_grid(
     let hdr_scale = PxScale::from(if hdr_is_ps2p { 8.0 } else { 14.0 });
 
     // Top yellow zone (y = 0..15)
-    let hdr_max = if hdr_is_ps2p { 15 } else { 22 };
-    let hdr_clean: String = header.chars().take(hdr_max).collect();
+    let hdr_clean = trim_to_pixel_width(header.trim(), &hdr_font, hdr_scale, OLED_WIDTH as i32 - 4);
     let hw = measure_text_width(&hdr_font, hdr_scale, &hdr_clean);
     let hx = ((OLED_WIDTH as i32 - hw) / 2).max(2);
     let hy = if hdr_is_ps2p { 4 } else { 1 };
@@ -348,10 +379,30 @@ pub fn render_oled_smart_grid(
 
     // Bottom blue zone (y = 16..63) 3x3 grid
     let cell_font = resolve_font(font_name);
+    let fallback_j15 = jersey_15();
     let is_ps2p = font_name == "Press Start 2P";
-    let cell_scale = PxScale::from(if is_ps2p { 7.0 } else { 13.0 });
+    let ps2p_scale = PxScale::from(8.0);
+    let j15_scale = PxScale::from(13.0);
     let cw = 42i32;
     let ch = 15i32;
+    let inner_w = cw - 3; // 39 px inside 1px left/right border
+
+    // Pick ONE uniform font for all 9 cells so every button has identical height & visual weight:
+    // use native 8px Press Start 2P only when every non-empty label fits inside inner_w;
+    // otherwise render the whole grid uniformly with crisp Jersey 15 13px.
+    let all_fit_ps2p = is_ps2p
+        && labels
+            .iter()
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .all(|s| measure_text_width(&cell_font, ps2p_scale, s) <= inner_w);
+    let (use_font, use_scale, ty_off) = if all_fit_ps2p {
+        (&cell_font, ps2p_scale, 4)
+    } else if is_ps2p {
+        (&fallback_j15, j15_scale, 1)
+    } else {
+        (&cell_font, j15_scale, 1)
+    };
 
     for r in 0..3 {
         for c in 0..3 {
@@ -360,26 +411,26 @@ pub fn render_oled_smart_grid(
             let y0 = 17 + (r as i32) * (ch + 1);
             let rect = Rect::at(x0, y0).of_size((cw - 1) as u32, ch as u32);
             let pressed = (pressed_mask & (1 << idx)) != 0;
+            let is_folder = (folder_mask & (1 << idx)) != 0;
+            let fg = if pressed { black } else { white };
+            let bg = if pressed { white } else { black };
             if pressed {
                 draw_filled_rect_mut(&mut img, rect, white);
             } else {
                 draw_hollow_rect_mut(&mut img, rect, white);
             }
-            let max_chars = if is_ps2p { 4 } else { 5 };
-            let lbl: String = labels[idx].trim().chars().take(max_chars).collect();
-            if !lbl.is_empty() {
-                let lw = measure_text_width(&cell_font, cell_scale, &lbl);
-                let tx = x0 + ((cw - 1 - lw) / 2).max(1);
-                let ty = y0 + if is_ps2p { 4 } else { 1 };
-                draw_text_mut(
-                    &mut img,
-                    if pressed { black } else { white },
-                    tx,
-                    ty,
-                    cell_scale,
-                    &cell_font,
-                    &lbl,
-                );
+            if is_folder {
+                // Crisp 5x3 notched folder tab in the top-left corner of the cell
+                draw_filled_rect_mut(&mut img, Rect::at(x0, y0).of_size(5, 3), fg);
+                draw_filled_rect_mut(&mut img, Rect::at(x0 + 1, y0 + 1).of_size(3, 1), bg);
+            }
+            let raw = labels[idx].trim();
+            if !raw.is_empty() {
+                let lbl = trim_to_pixel_width(raw, use_font, use_scale, inner_w);
+                let lw = measure_text_width(use_font, use_scale, &lbl);
+                let tx = x0 + 1 + ((inner_w - lw) / 2).max(0);
+                let ty = y0 + ty_off;
+                draw_text_mut(&mut img, fg, tx, ty, use_scale, use_font, &lbl);
             }
         }
     }
@@ -495,15 +546,15 @@ pub fn render_oled_screensaver_frame(tick: u64) -> [u8; OLED_FRAME_BYTES] {
         &now,
     );
 
-    let bx_range = 60i64;
+    let bx_range = 52i64;
     let by_range = 24i64;
     let x_phase = (tick % (bx_range as u64 * 2)) as i64;
     let y_phase = (tick % (by_range as u64 * 2)) as i64;
     let bx = (if x_phase < bx_range { x_phase } else { bx_range * 2 - x_phase }) as i32 + 4;
     let by = (if y_phase < by_range { y_phase } else { by_range * 2 - y_phase }) as i32 + 22;
 
-    draw_hollow_rect_mut(&mut img, Rect::at(bx, by).of_size(60, 16), white);
-    draw_text_mut(&mut img, white, bx + 5, by + 4, PxScale::from(7.0), &font, "LAKE3x3");
+    draw_hollow_rect_mut(&mut img, Rect::at(bx, by).of_size(68, 16), white);
+    draw_text_mut(&mut img, white, bx + 6, by + 4, PxScale::from(7.0), &font, "LakeDeck");
 
     rgba_to_hard_1bit(&img)
 }

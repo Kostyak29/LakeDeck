@@ -1,4 +1,4 @@
-# LAKE Macropad 3×3
+# LakeDeck
 
 DIY 3×3 USB macropad built on **RP2040-Zero**, **SSD1315 128×64 OLED** (yellow top 16 px / blue bottom 48 px), **EC11 rotary encoder**, and a **24-LED WS2812B ring**, paired with the cross-platform **LAKE Deck** desktop studio (Windows / macOS / Linux).
 

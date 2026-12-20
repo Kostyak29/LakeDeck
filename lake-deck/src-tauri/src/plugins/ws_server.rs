@@ -76,7 +76,7 @@ impl PluginWsHub {
             "event": ev,
             "device": "lake-macropad-3x3",
             "deviceInfo": {
-                "name": "LAKE Macropad 3x3",
+                "name": "LakeDeck",
                 "size": { "columns": 3, "rows": 3 },
                 "type": 0
             }

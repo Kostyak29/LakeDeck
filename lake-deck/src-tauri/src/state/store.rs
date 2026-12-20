@@ -255,6 +255,25 @@ impl StateStore {
         Ok(result)
     }
 
+    /// Update state & flush debounced local `state.json` WITHOUT marking RP2040 flash dirty
+    /// or pushing a live KMK config rebuild (for pure runtime navigation like switching pages).
+    pub fn update_local_only<F, R>(&self, f: F) -> Result<R>
+    where
+        F: FnOnce(&mut AppStateData) -> R,
+    {
+        let now = Utc::now().timestamp_millis();
+        let result = {
+            let mut guard = self.state.write().unwrap();
+            let res = f(&mut guard);
+            guard.saved_at_ms = now;
+            res
+        };
+        self.last_edit_ms.store(now, Ordering::SeqCst);
+        self.local_dirty.store(true, Ordering::SeqCst);
+        self.local_notify.notify_one();
+        Ok(result)
+    }
+
     pub fn save_atomic(&self) -> Result<()> {
         let json = {
             let guard = self.state.read().unwrap();
@@ -427,7 +446,7 @@ impl StateStore {
     }
 
     pub fn switch_page(&self, page_index: usize) -> Result<usize> {
-        let new_idx = self.update(|st| {
+        let new_idx = self.update_local_only(|st| {
             let prof = st
                 .profiles
                 .iter()
@@ -768,7 +787,16 @@ impl StateStore {
 fn find_action_in_slots(slots: &[SlotConfig], id: &str) -> Option<ActionInstance> {
     for s in slots {
         match s {
-            SlotConfig::Action { action } if action.id == id => return Some((**action).clone()),
+            SlotConfig::Action { action } => {
+                if action.id == id {
+                    return Some((**action).clone());
+                }
+                if let Some(ref lp) = action.long_press {
+                    if lp.id == id {
+                        return Some((**lp).clone());
+                    }
+                }
+            }
             SlotConfig::Folder { folder } => {
                 if let Some(a) = find_action_in_slots(&folder.slots, id) {
                     return Some(a);
@@ -786,9 +814,17 @@ where
 {
     for s in slots {
         match s {
-            SlotConfig::Action { action } if action.id == id => {
-                f(action);
-                return true;
+            SlotConfig::Action { action } => {
+                if action.id == id {
+                    f(action);
+                    return true;
+                }
+                if let Some(ref mut lp) = action.long_press {
+                    if lp.id == id {
+                        f(lp);
+                        return true;
+                    }
+                }
             }
             SlotConfig::Folder { folder } => {
                 if update_action_in_slots(&mut folder.slots, id, f) {
@@ -820,21 +856,26 @@ fn rewrite_opt_path(opt: &mut Option<String>, map: &mut Vec<(String, String)>) {
     }
 }
 
+fn collect_action_assets(action: &mut ActionInstance, map: &mut Vec<(String, String)>) {
+    for vis in &mut action.states {
+        rewrite_opt_path(&mut vis.image_path, map);
+    }
+    if let Some(p) = action.settings.get("path").and_then(|v| v.as_str()).map(String::from) {
+        let mut opt = Some(p);
+        rewrite_opt_path(&mut opt, map);
+        if let Some(new_p) = opt {
+            action.settings["path"] = Value::String(new_p);
+        }
+    }
+    if let Some(ref mut lp) = action.long_press {
+        collect_action_assets(lp, map);
+    }
+}
+
 fn collect_slots_assets(slots: &mut [SlotConfig], map: &mut Vec<(String, String)>) {
     for s in slots {
         match s {
-            SlotConfig::Action { action } => {
-                for vis in &mut action.states {
-                    rewrite_opt_path(&mut vis.image_path, map);
-                }
-                if let Some(p) = action.settings.get("path").and_then(|v| v.as_str()).map(String::from) {
-                    let mut opt = Some(p);
-                    rewrite_opt_path(&mut opt, map);
-                    if let Some(new_p) = opt {
-                        action.settings["path"] = Value::String(new_p);
-                    }
-                }
-            }
+            SlotConfig::Action { action } => collect_action_assets(action, map),
             SlotConfig::Folder { folder } => {
                 rewrite_opt_path(&mut folder.visual.image_path, map);
                 collect_slots_assets(&mut folder.slots, map);
@@ -866,19 +907,24 @@ fn remap_opt_path(opt: &mut Option<String>, map: &std::collections::HashMap<Stri
     }
 }
 
+fn remap_action_assets(action: &mut ActionInstance, map: &std::collections::HashMap<String, String>) {
+    for vis in &mut action.states {
+        remap_opt_path(&mut vis.image_path, map);
+    }
+    if let Some(p) = action.settings.get("path").and_then(|v| v.as_str()) {
+        if let Some(mapped) = map.get(p) {
+            action.settings["path"] = Value::String(mapped.clone());
+        }
+    }
+    if let Some(ref mut lp) = action.long_press {
+        remap_action_assets(lp, map);
+    }
+}
+
 fn remap_slots_assets(slots: &mut [SlotConfig], map: &std::collections::HashMap<String, String>) {
     for s in slots {
         match s {
-            SlotConfig::Action { action } => {
-                for vis in &mut action.states {
-                    remap_opt_path(&mut vis.image_path, map);
-                }
-                if let Some(p) = action.settings.get("path").and_then(|v| v.as_str()) {
-                    if let Some(mapped) = map.get(p) {
-                        action.settings["path"] = Value::String(mapped.clone());
-                    }
-                }
-            }
+            SlotConfig::Action { action } => remap_action_assets(action, map),
             SlotConfig::Folder { folder } => {
                 remap_opt_path(&mut folder.visual.image_path, map);
                 remap_slots_assets(&mut folder.slots, map);

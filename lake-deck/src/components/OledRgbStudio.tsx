@@ -216,7 +216,7 @@ export const OledRgbStudio: React.FC<Props> = ({
                   { label: "{page}", val: "{page}" },
                   { label: "{profile}|{page}", val: "{profile}|{page}" },
                   { label: "{time}", val: "{page} {time}" },
-                  { label: "LAKE 3x3", val: "LAKE 3x3" },
+                  { label: "LakeDeck", val: "LakeDeck" },
                 ].map((tok) => (
                   <button
                     key={tok.label}

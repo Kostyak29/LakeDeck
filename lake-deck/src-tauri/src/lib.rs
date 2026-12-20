@@ -189,6 +189,8 @@ pub fn run(start_minimized_arg: bool) {
                 // Background RP2040 Flash Auto-Sync Worker (true 2000ms trailing debounce + LIVE RAM KMK push!)
                 let sync_svc = svc.clone();
                 let sync_app = app_bg.clone();
+                let last_kmk_pushed = Arc::new(std::sync::Mutex::new(Vec::<u8>::new()));
+                let last_kmk_hp = last_kmk_pushed.clone();
                 tokio::spawn(async move {
                     loop {
                         if sync_svc.store.rp2040_dirty.load(Ordering::SeqCst) {
@@ -203,11 +205,22 @@ pub fn run(start_minimized_arg: bool) {
                             if sync_svc.store.rp2040_dirty.swap(false, Ordering::SeqCst) {
                                 let st = sync_svc.store.snapshot();
                                 let prof = sync_svc.store.active_profile();
-                                // 1. Always push live standalone KMK config into RP2040 RAM (zero reboot!)
+                                // 1. Push live standalone KMK config into RP2040 RAM ONLY when bytes actually changed
                                 if let Ok(kmk_bytes) = serde_json::to_vec(&build_kmk_config_json(&prof, st.settings.led_count)) {
-                                    sync_svc.devices.push_kmk_config_live(&kmk_bytes);
+                                    let changed = {
+                                        let mut prev = last_kmk_pushed.lock().unwrap();
+                                        if *prev != kmk_bytes {
+                                            *prev = kmk_bytes.clone();
+                                            true
+                                        } else {
+                                            false
+                                        }
+                                    };
+                                    if changed {
+                                        sync_svc.devices.push_kmk_config_live(&kmk_bytes);
+                                    }
                                 }
-                                // 2. Persist full state onto CIRCUITPY flash only if bytes actually changed
+                                // 2. Persist full state onto CIRCUITPY flash only if semantic content changed
                                 if let Some(mount) = detect_circuitpy_mount() {
                                     let frame = sync_svc.devices.current_oled_frame();
                                     let res = tokio::task::spawn_blocking(move || {
@@ -256,6 +269,7 @@ pub fn run(start_minimized_arg: bool) {
                         HardwareEvent::EncoderDown(_) => svc.executor.handle_encoder_button(true),
                         HardwareEvent::EncoderUp(_) => svc.executor.handle_encoder_button(false),
                         HardwareEvent::RealConnected(_) => {
+                            last_kmk_hp.lock().unwrap().clear();
                             // Attempt to sync newer state from RP2040 flash on hot-plug connect
                             let store_hp = svc.store.clone();
                             let dev_hp = svc.devices.clone();
@@ -334,6 +348,7 @@ pub fn run(start_minimized_arg: bool) {
             commands::sync_circuitpy,
             commands::load_from_rp2040,
             commands::refresh_serial_ports,
+            commands::reboot_macropad,
             commands::simulate_key_event,
             commands::simulate_encoder_rotate,
             commands::simulate_encoder_press,
@@ -372,6 +387,7 @@ pub fn run(start_minimized_arg: bool) {
             commands::read_plugin_log,
             commands::get_udev_rules,
             commands::trigger_slot_test,
+            commands::trigger_slot_long_test,
             commands::preview_firmware_zip,
             commands::flash_firmware_zip,
             commands::check_github_updates,

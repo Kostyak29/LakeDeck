@@ -1,6 +1,6 @@
 # LAKE Deck — Архітектура додатку
 
-**LAKE Deck** — кросплатформний десктопний додаток на **Rust + Tauri v2** для керування апаратним макропадом **LAKE Macropad 3×3** (RP2040-Zero + 3×3 MX + EC11 + 0.96" SSD1315 128×64 + WS2812B 24-LED) із функціональним паритетом до **Elgato Stream Deck**, **OpenDeck / OpenActionAPI**, **StreamController**, **FreeDeck** і **Boatswain**.
+**LakeDeck** — кросплатформний десктопний додаток на **Rust + Tauri v2** для керування апаратним макропадом **LakeDeck** (RP2040-Zero + 3×3 MX + EC11 + 0.96" SSD1315 128×64 + WS2812B 24-LED) із функціональним паритетом до **Elgato Stream Deck**, **OpenDeck / OpenActionAPI**, **StreamController**, **FreeDeck** і **Boatswain**.
 
 ---
 
@@ -31,7 +31,7 @@ flowchart LR
         PHost["PluginHost (Process + WS + Axum HTTP)"]
     end
 
-    HW["LAKE Macropad 3x3 (RP2040-Zero / USB CDC)"]
+    HW["LakeDeck (RP2040-Zero / USB CDC)"]
     Plug["3rd-party .sdPlugin (Node/Native + PI iframe)"]
     CLI["CLI / Local Scripts"]
 
@@ -185,9 +185,9 @@ lake-deck/
 
 ## 7. Навігація та відображення на єдиному OLED 128×64
 
-Оскільки LAKE Macropad 3×3 має **один спільний 128×64 OLED** замість 9 екранів у кнопках:
+Оскільки LakeDeck має **один спільний 128×64 OLED** замість 9 екранів у кнопках:
 - **Smart 3×3 Grid:** жовта верхня смуга — `Профіль | Стор. / Папка`, синя зона — 3×3 сітка підписів з інверсною підсвіткою натиснутої клавіші.
 - **Feedback Overlay:** короткочасне вікно після натискання/обертання енкодера (іконка/назва/шкала гучності або `OK`/`ERR`).
 - **Custom Text:** 1 жовтий заголовок + 3 сині рядки, шрифти `Press Start 2P` або `Jersey 15`.
 - **Image / Animated GIF:** попередній ресайз + кроп + дизеринг (`None`, `Threshold`, `Floyd-Steinberg`, `Atkinson`) + інверсія + яскравість/контраст.
-- **Screensaver:** анімований піксельний годинник + стрибаючий логотип `LAKE 3x3` (або користувацький GIF/картинка).
+- **Screensaver:** анімований піксельний годинник + стрибаючий логотип `LakeDeck` (або користувацький GIF/картинка).

@@ -1,6 +1,6 @@
-# LAKE Macropad 3×3 — Hardware Audit & Wire Protocol (`LAKE Host Protocol v1`)
+# LakeDeck — Hardware Audit & Wire Protocol (`LAKE Host Protocol v1`)
 
-Документ описує точну апаратну конфігурацію **LAKE Macropad 3×3**, підтверджену за файлами проєкту:
+Документ описує точну апаратну конфігурацію **LakeDeck**, підтверджену за файлами проєкту:
 - [`scheme/lake-macropad-3x3.kicad_sch`](scheme/lake-macropad-3x3.kicad_sch)
 - [`scheme/lake-macropad-3x3.kicad_pcb`](scheme/lake-macropad-3x3.kicad_pcb) (rev 2.1, 70×50 мм перфборд)
 - [`firmware/boot.py`](firmware/boot.py), [`firmware/code.py`](firmware/code.py), [`firmware/lake_host.py`](firmware/lake_host.py), [`firmware/lake_rgb.py`](firmware/lake_rgb.py), [`firmware/config.json`](firmware/config.json)
@@ -13,7 +13,7 @@
 | Вузол | Модель / специфікація | Підключення (RP2040-Zero) | Живлення | Фізичне розташування |
 |---|---|---|---|---|
 | **MCU** | Waveshare **RP2040-Zero** (USB-C FS 12 Mbps, CircuitPython + KMK) | — | USB `5V` → `3V3` LDO | Усередині корпусу |
-| **USB ID** | `manufacturer="LAKE DIY"`, `product="LAKE Macropad 3x3"` | RP2040 USB (default VID `0x2E8A` / CircuitPython `0x239A`) | — | Задня стінка USB-C |
+| **USB ID** | `manufacturer="LAKE DIY"`, `product="LakeDeck"` | RP2040 USB (default VID `0x2E8A` / CircuitPython `0x239A`) | — | Задня стінка USB-C |
 | **Кнопки 3×3** | 9× MX-свічів, **direct-pin без діодів**, active-low (`INPUT_PULLUP`), без вбудованих LCD | `GP3..GP11` (`KEY_1..KEY_9` → `GND`) | — | **Ліва частина** (`K1..K3` верхній ряд, `K4..K6` середній, `K7..K9` нижній) |
 | **Енкодер** | 1× **EC11** з кнопкою | `A=GP13`, `B=GP12` (переставлені відносно схеми), `SW=GP14` (`C`/`S2` → `GND`) | — | **Справа зверху** (над OLED) |
 | **OLED дисплей** | 1× **0.96" SSD1315** (SSD1306-сумісний), I2C0 `0x3C`, **128×64, 1-bit monochrome**, двозонний | `SDA=GP0`, `SCL=GP1` | `+3V3` | **Справа знизу** (під енкодером) |
@@ -119,7 +119,7 @@ RP2040-Zero має ~1 МБ FAT-розділ `CIRCUITPY` (~567 KiB вільно).
 Створіть файл `/etc/udev/rules.d/99-lake-macropad.rules`:
 
 ```udev
-# RP2040-Zero (LAKE Macropad 3x3) — CircuitPython / Raspberry Pi VID:PID
+# RP2040-Zero (LakeDeck) — CircuitPython / Raspberry Pi VID:PID
 SUBSYSTEM=="tty", ATTRS{idVendor}=="2e8a", MODE="0666", GROUP="plugdev"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="239a", MODE="0666", GROUP="plugdev"
 SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", MODE="0666", GROUP="plugdev"

@@ -10,7 +10,7 @@ use crate::state::models::RgbConfig;
 use anyhow::{anyhow, Result};
 use serialport::{SerialPort, SerialPortType};
 use std::io::{ErrorKind, Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -45,6 +45,17 @@ pub struct SerialCdcTransport {
     info: Arc<Mutex<Option<DeviceInfo>>>,
     port_override: Arc<Mutex<Option<String>>>,
     stop: Arc<AtomicBool>,
+    force_reconnect: Arc<AtomicBool>,
+    last_pong_seq: Arc<AtomicU64>,
+}
+
+struct WorkerState {
+    connected: Arc<AtomicBool>,
+    info: Arc<Mutex<Option<DeviceInfo>>>,
+    port_override: Arc<Mutex<Option<String>>>,
+    stop: Arc<AtomicBool>,
+    force_reconnect: Arc<AtomicBool>,
+    last_pong_seq: Arc<AtomicU64>,
 }
 
 impl SerialCdcTransport {
@@ -57,16 +68,22 @@ impl SerialCdcTransport {
         let info = Arc::new(Mutex::new(None));
         let port_override = Arc::new(Mutex::new(initial_port_override));
         let stop = Arc::new(AtomicBool::new(false));
+        let force_reconnect = Arc::new(AtomicBool::new(false));
+        let last_pong_seq = Arc::new(AtomicU64::new(0));
 
-        let c_flag = connected.clone();
-        let i_ref = info.clone();
-        let p_ref = port_override.clone();
-        let s_flag = stop.clone();
+        let worker_state = WorkerState {
+            connected: connected.clone(),
+            info: info.clone(),
+            port_override: port_override.clone(),
+            stop: stop.clone(),
+            force_reconnect: force_reconnect.clone(),
+            last_pong_seq: last_pong_seq.clone(),
+        };
 
         thread::Builder::new()
             .name("lake-serial-cdc".to_string())
             .spawn(move || {
-                worker_loop(cmd_rx, event_tx, c_flag, i_ref, p_ref, s_flag);
+                worker_loop(cmd_rx, event_tx, worker_state);
             })
             .expect("spawn serial worker thread");
 
@@ -76,6 +93,8 @@ impl SerialCdcTransport {
             info,
             port_override,
             stop,
+            force_reconnect,
+            last_pong_seq,
         }
     }
 
@@ -85,6 +104,14 @@ impl SerialCdcTransport {
 
     pub fn set_port_override(&self, port: Option<String>) {
         *self.port_override.lock().unwrap() = port;
+    }
+
+    pub fn last_pong_seq(&self) -> u64 {
+        self.last_pong_seq.load(Ordering::SeqCst)
+    }
+
+    pub fn request_reconnect(&self) {
+        self.force_reconnect.store(true, Ordering::SeqCst);
     }
 
     pub fn shutdown(&self) {
@@ -346,14 +373,105 @@ pub fn coalesce_commands_to_wire(cmds: Vec<TransportCommand>) -> Vec<u8> {
     wire
 }
 
+/// Find the CircuitPython REPL console CDC port (lower-numbered sibling of the data port)
+/// and send Ctrl-C Ctrl-C + Ctrl-D to break out of hung Python loops and soft-reboot the RP2040.
+pub fn find_console_ports(data_port_hint: Option<&str>) -> Vec<String> {
+    let Ok(ports) = serialport::available_ports() else {
+        return Vec::new();
+    };
+    let mut ranked: Vec<(u8, String, String)> = Vec::new();
+    for p in ports {
+        let name = p.port_name.clone();
+        #[cfg(target_os = "macos")]
+        if name.starts_with("/dev/tty.") {
+            continue;
+        }
+        if data_port_hint.is_some_and(|dp| dp.eq_ignore_ascii_case(&name)) {
+            continue;
+        }
+        if let SerialPortType::UsbPort(usb) = p.port_type {
+            let prod = usb.product.unwrap_or_default().to_lowercase();
+            let mfg = usb.manufacturer.unwrap_or_default().to_lowercase();
+            let sn = usb.serial_number.unwrap_or_default();
+            let is_lake = prod.contains("lake") || mfg.contains("lake");
+            let is_rp = usb.vid == RP2040_VID || usb.vid == ADAFRUIT_VID;
+            if is_lake {
+                ranked.push((0, sn, name));
+            } else if is_rp {
+                ranked.push((1, sn, name));
+            }
+        }
+    }
+    let mut by_serial: std::collections::HashMap<String, (u8, String)> =
+        std::collections::HashMap::new();
+    let mut unkeyed: Vec<(u8, String)> = Vec::new();
+    for (rank, sn, name) in ranked {
+        if sn.is_empty() {
+            unkeyed.push((rank, name));
+        } else {
+            // Keep the LOWER-numbered port for each serial number (REPL console)
+            by_serial
+                .entry(sn)
+                .and_modify(|cur| {
+                    if rank < cur.0
+                        || (rank == cur.0
+                            && natural_port_cmp(&name, &cur.1) == std::cmp::Ordering::Less)
+                    {
+                        *cur = (rank, name.clone());
+                    }
+                })
+                .or_insert((rank, name));
+        }
+    }
+    let mut out: Vec<(u8, String)> = by_serial.into_values().chain(unkeyed).collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| natural_port_cmp(&a.1, &b.1)));
+    out.into_iter().map(|(_, n)| n).collect()
+}
+
+pub fn reboot_via_console_port(data_port_hint: Option<&str>) -> Result<String> {
+    let candidates = find_console_ports(data_port_hint);
+    if candidates.is_empty() {
+        return Err(anyhow!(
+            "REPL console port not found. Unplug and replug USB-C cable."
+        ));
+    }
+    let mut last_err = None;
+    for port_name in candidates {
+        match serialport::new(&port_name, 115_200)
+            .timeout(Duration::from_millis(120))
+            .open()
+        {
+            Ok(mut port) => {
+                let _ = port.write_data_terminal_ready(true);
+                port.write_all(b"\x03\x03")?;
+                let _ = port.flush();
+                thread::sleep(Duration::from_millis(180));
+                port.write_all(b"\x04")?;
+                let _ = port.flush();
+                thread::sleep(Duration::from_millis(80));
+                return Ok(port_name);
+            }
+            Err(e) => {
+                last_err = Some(anyhow!("{port_name}: {e}"));
+            }
+        }
+    }
+    Err(last_err.unwrap_or_else(|| anyhow!("Failed to open REPL console port")))
+}
+
 fn worker_loop(
     cmd_rx: Receiver<TransportCommand>,
     event_tx: broadcast::Sender<HardwareEvent>,
-    connected: Arc<AtomicBool>,
-    info_store: Arc<Mutex<Option<DeviceInfo>>>,
-    port_override: Arc<Mutex<Option<String>>>,
-    stop: Arc<AtomicBool>,
+    st: WorkerState,
 ) {
+    let WorkerState {
+        connected,
+        info: info_store,
+        port_override,
+        stop,
+        force_reconnect,
+        last_pong_seq,
+    } = st;
     while !stop.load(Ordering::SeqCst) {
         let ov = port_override.lock().unwrap().clone();
         let ports = candidate_ports_prioritized(ov.as_deref());
@@ -373,7 +491,7 @@ fn worker_loop(
         };
 
         let port_name = dev_info.port.clone();
-        tracing::info!("LAKE Macropad connected on {:?}", port_name);
+        tracing::info!("LakeDeck connected on {:?}", port_name);
         let _ = port.write_all(&encode_frame(CMD_SET_MODE, &[MODE_HOST]));
         let _ = port.set_timeout(Duration::from_millis(2));
 
@@ -388,6 +506,10 @@ fn worker_loop(
         let mut alive = true;
 
         while alive && !stop.load(Ordering::SeqCst) {
+            if force_reconnect.swap(false, Ordering::SeqCst) {
+                tracing::info!("Reconnect requested for {:?}", port_name);
+                break;
+            }
             // Drain ALL pending outgoing commands and coalesce stale OLED/RGB/brightness frames
             pending_cmds.clear();
             loop {
@@ -441,7 +563,16 @@ fn worker_loop(
                             DeviceFrameEvent::EncoderUp(idx) => {
                                 let _ = event_tx.send(HardwareEvent::EncoderUp(idx));
                             }
-                            DeviceFrameEvent::Pong { .. } | DeviceFrameEvent::Info(_) | DeviceFrameEvent::Unknown { .. } => {}
+                            DeviceFrameEvent::Pong { mode, .. } => {
+                                last_pong_seq.fetch_add(1, Ordering::SeqCst);
+                                // If RP2040 rebooted without dropping USB CDC it comes back in STANDALONE mode:
+                                // force reconnect so host re-enters HOST mode and restores OLED + RGB automatically.
+                                if mode == MODE_STANDALONE {
+                                    tracing::info!("RP2040 reported STANDALONE mode — reconnecting to restore HOST state");
+                                    alive = false;
+                                }
+                            }
+                            DeviceFrameEvent::Info(_) | DeviceFrameEvent::Unknown { .. } => {}
                         }
                     }
                 }
@@ -458,7 +589,7 @@ fn worker_loop(
         connected.store(false, Ordering::SeqCst);
         *info_store.lock().unwrap() = None;
         let _ = event_tx.send(HardwareEvent::RealDisconnected);
-        tracing::info!("LAKE Macropad disconnected; polling for reconnect");
+        tracing::info!("LakeDeck disconnected; polling for reconnect");
         drop(port);
         thread::sleep(Duration::from_millis(800));
     }

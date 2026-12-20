@@ -98,7 +98,7 @@ impl PluginProcessManager {
             },
             "devices": [{
                 "id": "lake-macropad-3x3",
-                "name": "LAKE Macropad 3x3",
+                "name": "LakeDeck",
                 "size": { "columns": 3, "rows": 3 },
                 "type": 0
             }]

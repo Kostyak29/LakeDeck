@@ -5,7 +5,10 @@ use crate::actions::input::{
 use crate::hardware::manager::DeviceManager;
 use crate::media::animator::DisplayAnimator;
 use crate::plugins::ws_server::PluginWsHub;
-use crate::state::models::{ActionInstance, OledMode, RgbMode, SlotConfig, RGB_SAFE_VAL_LIMIT};
+use crate::state::models::{
+    hsv255_to_hex, ActionInstance, EncoderHoldMode, OledMode, RgbMode, SlotConfig,
+    RGB_SAFE_VAL_LIMIT,
+};
 use crate::state::store::StateStore;
 use dashmap::DashMap;
 use serde_json::Value;
@@ -29,7 +32,10 @@ pub struct ActionExecutor {
     audio: AudioWorker,
     ws_hub: Arc<PluginWsHub>,
     press_times: DashMap<u8, Instant>,
+    pressed_actions: DashMap<u8, (ActionInstance, bool)>,
     long_fired: DashMap<u8, bool>,
+    dial_used: DashMap<u8, bool>,
+    active_hold_stack: Mutex<Vec<(u8, ActionInstance, EncoderHoldMode)>>,
     last_enc_press: Mutex<Option<Instant>>,
     app_handle: RwLock<Option<AppHandle>>,
     http: reqwest::Client,
@@ -50,7 +56,10 @@ impl ActionExecutor {
             audio,
             ws_hub,
             press_times: DashMap::new(),
+            pressed_actions: DashMap::new(),
             long_fired: DashMap::new(),
+            dial_used: DashMap::new(),
+            active_hold_stack: Mutex::new(Vec::new()),
             last_enc_press: Mutex::new(None),
             app_handle: RwLock::new(None),
             http: reqwest::Client::builder()
@@ -108,66 +117,99 @@ impl ActionExecutor {
             }
         };
 
+        let hold_mode = match &slot {
+            SlotConfig::Action { action } => action.resolve_encoder_hold_mode(),
+            _ => EncoderHoldMode::None,
+        };
+        let has_hold_dial = hold_mode != EncoderHoldMode::None;
+
         let immediate_feedback = down
             && self.store.active_profile().oled.feedback_overlay
-            && (matches!(&slot, SlotConfig::Action { action } if action.long_press.is_none())
+            && (matches!(&slot, SlotConfig::Action { action } if action.long_press.is_none() && !has_hold_dial)
                 || matches!(&slot, SlotConfig::Folder { .. }));
 
         if down {
-            self.press_times.insert(key_idx, Instant::now());
+            let pressed_at = Instant::now();
+            self.press_times.insert(key_idx, pressed_at);
             self.long_fired.insert(key_idx, false);
+            self.dial_used.insert(key_idx, false);
             match &slot {
                 SlotConfig::Action { action } if action.plugin_uuid.is_some() => {
+                    self.pressed_actions
+                        .insert(key_idx, ((**action).clone(), false));
                     let row = key_idx / 3;
                     let col = key_idx % 3;
                     self.ws_hub.send_key_event(action, "keyDown", row, col);
                     self.animator
                         .show_feedback(&action.name, &action.current_visual().title, None);
                 }
-                SlotConfig::Action { action } if action.long_press.is_some() => {
-                    // Wait for hold timer or key up
-                    let me = self.clone();
-                    let act_clone = (**action).clone();
-                    let hold_ms = self.store.settings().long_press_ms.clamp(200, 2000);
-                    tokio::spawn(async move {
-                        tokio::time::sleep(Duration::from_millis(hold_ms)).await;
-                        if me.press_times.contains_key(&key_idx)
-                            && !me.long_fired.get(&key_idx).map(|v| *v).unwrap_or(true)
-                        {
-                            me.long_fired.insert(key_idx, true);
-                            if let Some(lp) = act_clone.long_press {
-                                me.execute_action(&lp, Some(key_idx)).await;
-                            }
-                        }
-                    });
-                }
                 SlotConfig::Action { action } => {
-                    let me = self.clone();
-                    let act_clone = (**action).clone();
-                    tokio::spawn(async move {
-                        me.execute_action(&act_clone, Some(key_idx)).await;
-                    });
+                    self.pressed_actions
+                        .insert(key_idx, ((**action).clone(), has_hold_dial));
+                    if has_hold_dial {
+                        let mut stack = self.active_hold_stack.lock().unwrap();
+                        stack.retain(|(k, _, _)| *k != key_idx);
+                        stack.push((key_idx, (**action).clone(), hold_mode.clone()));
+                    }
+                    if action.long_press.is_some() {
+                        // Wait for hold timer or key up; match press timestamp and skip if dial was turned
+                        let me = self.clone();
+                        let act_clone = (**action).clone();
+                        let hold_ms = self.store.settings().long_press_ms.clamp(200, 2000);
+                        tokio::spawn(async move {
+                            tokio::time::sleep(Duration::from_millis(hold_ms)).await;
+                            let same_press =
+                                me.press_times.get(&key_idx).map(|v| *v) == Some(pressed_at);
+                            let used_dial =
+                                me.dial_used.get(&key_idx).map(|v| *v).unwrap_or(false);
+                            let already =
+                                me.long_fired.get(&key_idx).map(|v| *v).unwrap_or(true);
+                            if same_press && !used_dial && !already {
+                                me.long_fired.insert(key_idx, true);
+                                if let Some(lp) = act_clone.long_press {
+                                    me.execute_action(&lp, Some(key_idx)).await;
+                                }
+                            }
+                        });
+                    } else if !has_hold_dial {
+                        let me = self.clone();
+                        let act_clone = (**action).clone();
+                        tokio::spawn(async move {
+                            me.execute_action(&act_clone, Some(key_idx)).await;
+                        });
+                    }
                 }
                 SlotConfig::Folder { folder } => {
+                    self.pressed_actions.remove(&key_idx);
                     self.store.enter_folder(folder.id.clone());
                     self.animator.show_nav_feedback("FOLDER", &folder.name);
                     self.emit_state_changed();
                 }
-                SlotConfig::Empty => {}
+                SlotConfig::Empty => {
+                    self.pressed_actions.remove(&key_idx);
+                }
             }
         } else {
             let was_long = self.long_fired.remove(&key_idx).map(|(_, v)| v).unwrap_or(false);
+            let used_dial = self.dial_used.remove(&key_idx).map(|(_, v)| v).unwrap_or(false);
             let _ = self.press_times.remove(&key_idx);
-            if let SlotConfig::Action { action } = &slot {
+            let down_entry = self.pressed_actions.remove(&key_idx).map(|(_, v)| v);
+            self.active_hold_stack
+                .lock()
+                .unwrap()
+                .retain(|(k, _, _)| *k != key_idx);
+            if let Some((action, down_has_hold_dial)) = down_entry {
                 if action.plugin_uuid.is_some() {
                     let row = key_idx / 3;
                     let col = key_idx % 3;
-                    self.ws_hub.send_key_event(action, "keyUp", row, col);
-                } else if action.long_press.is_some() && !was_long {
+                    self.ws_hub.send_key_event(&action, "keyUp", row, col);
+                } else if (action.long_press.is_some() || down_has_hold_dial)
+                    && !was_long
+                    && !used_dial
+                {
                     let me = self.clone();
-                    let act = (**action).clone();
                     tokio::spawn(async move {
-                        me.execute_action(&act, Some(key_idx)).await;
+                        me.execute_action(&action, Some(key_idx)).await;
                     });
                 }
             }
@@ -188,6 +230,18 @@ impl ActionExecutor {
             self.animator.set_screensaver(false);
         }
         self.emit_ui("enc_rotate", 0, delta, None);
+
+        // Contextual Hold-Key + Turn-Encoder override (e.g. hold RGB key and twist knob for brightness!)
+        let active_hold = self.active_hold_stack.lock().unwrap().last().cloned();
+        if let Some((held_key, held_action, hold_mode)) = active_hold {
+            self.dial_used.insert(held_key, true);
+            let me = self.clone();
+            tokio::spawn(async move {
+                me.apply_encoder_hold(&held_action, &hold_mode, delta).await;
+            });
+            return;
+        }
+
         let prof = self.store.active_profile();
         if let Some(ref p_act) = prof.encoder.plugin_action {
             if p_act.plugin_uuid.is_some() {
@@ -499,13 +553,23 @@ impl ActionExecutor {
                         )))
                     }
                     _ => {
+                        let rev = settings.get("delta").and_then(|v| v.as_i64()).unwrap_or(1) < 0;
                         let next_mode = self.store.update(|st| {
                             let p = st.profiles.iter_mut().find(|p| p.id == st.active_profile_id)?;
-                            p.oled.mode = match p.oled.mode {
-                                OledMode::SmartGrid => OledMode::CustomText,
-                                OledMode::CustomText => OledMode::Media,
-                                OledMode::Media => OledMode::Screensaver,
-                                OledMode::Screensaver => OledMode::SmartGrid,
+                            p.oled.mode = if rev {
+                                match p.oled.mode {
+                                    OledMode::SmartGrid => OledMode::Screensaver,
+                                    OledMode::CustomText => OledMode::SmartGrid,
+                                    OledMode::Media => OledMode::CustomText,
+                                    OledMode::Screensaver => OledMode::Media,
+                                }
+                            } else {
+                                match p.oled.mode {
+                                    OledMode::SmartGrid => OledMode::CustomText,
+                                    OledMode::CustomText => OledMode::Media,
+                                    OledMode::Media => OledMode::Screensaver,
+                                    OledMode::Screensaver => OledMode::SmartGrid,
+                                }
                             };
                             Some(p.oled.mode.clone())
                         })?;
@@ -535,9 +599,31 @@ impl ActionExecutor {
                                 _ => RgbMode::Breathing,
                             };
                         }
+                        "cycle_mode" => {
+                            let d = settings.get("delta").and_then(|v| v.as_i64()).unwrap_or(1) as i8;
+                            p.rgb.enabled = true;
+                            p.rgb.mode = p.rgb.mode.cycle(d);
+                        }
                         "brightness_delta" => {
                             let d = settings.get("delta").and_then(|v| v.as_i64()).unwrap_or(15) as i16;
+                            if d > 0 {
+                                p.rgb.enabled = true;
+                            }
                             p.rgb.val = (p.rgb.val as i16 + d).clamp(5, RGB_SAFE_VAL_LIMIT as i16) as u8;
+                        }
+                        "speed_delta" => {
+                            let d = settings.get("delta").and_then(|v| v.as_i64()).unwrap_or(1) as i16;
+                            p.rgb.speed = (p.rgb.speed as i16 + d).clamp(1, 10) as u8;
+                        }
+                        "hue_delta" => {
+                            let d = settings.get("delta").and_then(|v| v.as_i64()).unwrap_or(8) as i16;
+                            p.rgb.hue = (p.rgb.hue as i16 + d).rem_euclid(256) as u8;
+                            p.rgb.color_hex = hsv255_to_hex(p.rgb.hue, p.rgb.sat);
+                        }
+                        "sat_delta" => {
+                            let d = settings.get("delta").and_then(|v| v.as_i64()).unwrap_or(10) as i16;
+                            p.rgb.sat = (p.rgb.sat as i16 + d).clamp(0, 255) as u8;
+                            p.rgb.color_hex = hsv255_to_hex(p.rgb.hue, p.rgb.sat);
                         }
                         _ => {}
                     }
@@ -546,15 +632,258 @@ impl ActionExecutor {
                 if let Some(cfg) = rgb {
                     self.devices.set_rgb(cfg.clone());
                     self.emit_state_changed();
-                    return Ok(Some((
-                        "RGB".into(),
-                        if cfg.enabled { format!("{:?}", cfg.mode).to_uppercase() } else { "OFF".into() },
-                        Some(cfg.clamped_val() as f32 / RGB_SAFE_VAL_LIMIT as f32),
-                    )));
+                    let (title, sub, prog) = match cmd {
+                        "brightness_delta" => (
+                            "RGB BRI".into(),
+                            if cfg.enabled {
+                                format!("{}/{}", cfg.clamped_val(), RGB_SAFE_VAL_LIMIT)
+                            } else {
+                                "OFF".into()
+                            },
+                            Some(cfg.clamped_val() as f32 / RGB_SAFE_VAL_LIMIT as f32),
+                        ),
+                        "speed_delta" => (
+                            "RGB SPD".into(),
+                            format!("{}/10", cfg.clamped_speed()),
+                            Some(cfg.clamped_speed() as f32 / 10.0),
+                        ),
+                        "hue_delta" => (
+                            "RGB HUE".into(),
+                            format!("{}/255", cfg.hue),
+                            Some(cfg.hue as f32 / 255.0),
+                        ),
+                        "sat_delta" => (
+                            "RGB SAT".into(),
+                            format!("{}/255", cfg.sat),
+                            Some(cfg.sat as f32 / 255.0),
+                        ),
+                        _ => (
+                            "RGB".into(),
+                            if cfg.enabled {
+                                format!("{:?}", cfg.mode).to_uppercase()
+                            } else {
+                                "OFF".into()
+                            },
+                            Some(cfg.clamped_val() as f32 / RGB_SAFE_VAL_LIMIT as f32),
+                        ),
+                    };
+                    return Ok(Some((title, sub, prog)));
                 }
                 Ok(None)
             }
             _ => Ok(None),
+        }
+    }
+
+    async fn apply_encoder_hold(
+        self: &Arc<Self>,
+        action: &ActionInstance,
+        mode: &EncoderHoldMode,
+        delta: i8,
+    ) {
+        let sign = if delta >= 0 { 1i16 } else { -1i16 };
+        let ticks = delta.unsigned_abs().clamp(1, 8) as i16;
+        let custom_step = action
+            .settings
+            .get("delta")
+            .and_then(|v| v.as_i64())
+            .map(|d| d.abs() as i16)
+            .filter(|&d| d > 0);
+
+        match mode {
+            EncoderHoldMode::Auto | EncoderHoldMode::None => {}
+            EncoderHoldMode::RgbBrightness => {
+                let step = custom_step.unwrap_or(12).clamp(1, 50) * sign * ticks;
+                if let Ok(Some(cfg)) = self.store.update(|st| {
+                    let p = st.profiles.iter_mut().find(|p| p.id == st.active_profile_id)?;
+                    if step > 0 {
+                        p.rgb.enabled = true;
+                    }
+                    p.rgb.val = (p.rgb.val as i16 + step).clamp(5, RGB_SAFE_VAL_LIMIT as i16) as u8;
+                    Some(p.rgb.clone())
+                }) {
+                    self.devices.set_rgb(cfg.clone());
+                    self.emit_state_changed();
+                    self.animator.show_feedback(
+                        "RGB BRI",
+                        format!("{}/{}", cfg.clamped_val(), RGB_SAFE_VAL_LIMIT),
+                        Some(cfg.clamped_val() as f32 / RGB_SAFE_VAL_LIMIT as f32),
+                    );
+                }
+            }
+            EncoderHoldMode::RgbSpeed => {
+                let step = sign * ticks;
+                if let Ok(Some(cfg)) = self.store.update(|st| {
+                    let p = st.profiles.iter_mut().find(|p| p.id == st.active_profile_id)?;
+                    p.rgb.speed = (p.rgb.speed as i16 + step).clamp(1, 10) as u8;
+                    Some(p.rgb.clone())
+                }) {
+                    self.devices.set_rgb(cfg.clone());
+                    self.emit_state_changed();
+                    self.animator.show_feedback(
+                        "RGB SPD",
+                        format!("{}/10", cfg.clamped_speed()),
+                        Some(cfg.clamped_speed() as f32 / 10.0),
+                    );
+                }
+            }
+            EncoderHoldMode::RgbHue => {
+                let step = custom_step.unwrap_or(8).clamp(1, 32) * sign * ticks;
+                if let Ok(Some(cfg)) = self.store.update(|st| {
+                    let p = st.profiles.iter_mut().find(|p| p.id == st.active_profile_id)?;
+                    p.rgb.hue = (p.rgb.hue as i16 + step).rem_euclid(256) as u8;
+                    p.rgb.color_hex = hsv255_to_hex(p.rgb.hue, p.rgb.sat);
+                    Some(p.rgb.clone())
+                }) {
+                    self.devices.set_rgb(cfg.clone());
+                    self.emit_state_changed();
+                    self.animator.show_feedback(
+                        "RGB HUE",
+                        format!("{}/255", cfg.hue),
+                        Some(cfg.hue as f32 / 255.0),
+                    );
+                }
+            }
+            EncoderHoldMode::RgbSaturation => {
+                let step = custom_step.unwrap_or(10).clamp(1, 40) * sign * ticks;
+                if let Ok(Some(cfg)) = self.store.update(|st| {
+                    let p = st.profiles.iter_mut().find(|p| p.id == st.active_profile_id)?;
+                    p.rgb.sat = (p.rgb.sat as i16 + step).clamp(0, 255) as u8;
+                    p.rgb.color_hex = hsv255_to_hex(p.rgb.hue, p.rgb.sat);
+                    Some(p.rgb.clone())
+                }) {
+                    self.devices.set_rgb(cfg.clone());
+                    self.emit_state_changed();
+                    self.animator.show_feedback(
+                        "RGB SAT",
+                        format!("{}/255", cfg.sat),
+                        Some(cfg.sat as f32 / 255.0),
+                    );
+                }
+            }
+            EncoderHoldMode::RgbMode => {
+                if let Ok(Some(cfg)) = self.store.update(|st| {
+                    let p = st.profiles.iter_mut().find(|p| p.id == st.active_profile_id)?;
+                    p.rgb.enabled = true;
+                    p.rgb.mode = p.rgb.mode.cycle(delta);
+                    Some(p.rgb.clone())
+                }) {
+                    self.devices.set_rgb(cfg.clone());
+                    self.emit_state_changed();
+                    self.animator.show_feedback(
+                        "RGB MODE",
+                        format!("{:?}", cfg.mode).to_uppercase(),
+                        None,
+                    );
+                }
+            }
+            EncoderHoldMode::OledBrightness => {
+                let step = custom_step.unwrap_or(5).clamp(1, 25) * sign * ticks;
+                let cur = self.devices.brightness() as i16;
+                let next = (cur + step).clamp(5, 100) as u8;
+                self.devices.set_brightness(next);
+                let _ = self.store.update(|st| {
+                    if let Some(p) = st.profiles.iter_mut().find(|p| p.id == st.active_profile_id) {
+                        p.oled.brightness = next;
+                    }
+                });
+                self.emit_state_changed();
+                self.animator
+                    .show_feedback("OLED BRI", format!("{next}%"), Some(next as f32 / 100.0));
+            }
+            EncoderHoldMode::OledMode => {
+                if let Ok(Some(next_mode)) = self.store.update(|st| {
+                    let p = st.profiles.iter_mut().find(|p| p.id == st.active_profile_id)?;
+                    p.oled.mode = if sign >= 0 {
+                        match p.oled.mode {
+                            OledMode::SmartGrid => OledMode::CustomText,
+                            OledMode::CustomText => OledMode::Media,
+                            OledMode::Media => OledMode::Screensaver,
+                            OledMode::Screensaver => OledMode::SmartGrid,
+                        }
+                    } else {
+                        match p.oled.mode {
+                            OledMode::SmartGrid => OledMode::Screensaver,
+                            OledMode::CustomText => OledMode::SmartGrid,
+                            OledMode::Media => OledMode::CustomText,
+                            OledMode::Screensaver => OledMode::Media,
+                        }
+                    };
+                    Some(p.oled.mode.clone())
+                }) {
+                    self.animator.request_render(false);
+                    self.emit_state_changed();
+                    self.animator
+                        .show_feedback("OLED", format!("{next_mode:?}").to_uppercase(), None);
+                }
+            }
+            EncoderHoldMode::SystemVolume => {
+                let cmd = if sign > 0 { "vol_up" } else { "vol_down" };
+                for _ in 0..ticks {
+                    if let Ok(Some((lbl, prog))) = trigger_media_command_async(cmd.to_string()).await {
+                        self.animator.show_feedback("VOLUME", lbl, prog);
+                    }
+                }
+            }
+            EncoderHoldMode::MediaTrack => {
+                let cmd = if sign > 0 { "next" } else { "prev" };
+                let _ = trigger_media_command_async(cmd.to_string()).await;
+                self.animator
+                    .show_feedback("MEDIA", if sign > 0 { "NEXT" } else { "PREV" }, None);
+            }
+            EncoderHoldMode::Page => {
+                let prof = self.store.active_profile();
+                let count = prof.pages.len().max(1) as isize;
+                let cur = self.store.active_page_index() as isize;
+                let target = (cur + sign as isize).rem_euclid(count) as usize;
+                if let Ok(new_idx) = self.store.switch_page(target) {
+                    self.animator.request_render(false);
+                    self.emit_state_changed();
+                    self.animator
+                        .show_nav_feedback("PAGE", format!("{}/{}", new_idx + 1, count));
+                }
+            }
+            EncoderHoldMode::Profile => {
+                let snap = self.store.snapshot();
+                if snap.profiles.len() > 1 {
+                    let cur = snap
+                        .profiles
+                        .iter()
+                        .position(|p| p.id == snap.active_profile_id)
+                        .unwrap_or(0) as isize;
+                    let target = (cur + sign as isize).rem_euclid(snap.profiles.len() as isize) as usize;
+                    let pid = snap.profiles[target].id.clone();
+                    if let Ok(prof) = self.store.switch_profile(&pid) {
+                        self.devices.set_flip(prof.oled.flip);
+                        self.devices.set_brightness(prof.oled.brightness);
+                        self.devices.set_rgb(prof.rgb.clone());
+                        self.animator.request_render(false);
+                        self.emit_state_changed();
+                        self.animator.show_nav_feedback("PROFILE", prof.name);
+                    }
+                }
+            }
+            EncoderHoldMode::SoundVolume => {
+                let action_id = action.id.clone();
+                let step = 0.05f64 * sign as f64 * ticks as f64;
+                if let Ok(Some(next_vol)) = {
+                    let mut out_vol = None;
+                    let res = self.store.update_action_by_context(&action_id, |a| {
+                        let cur = a.settings.get("volume").and_then(|v| v.as_f64()).unwrap_or(0.85);
+                        let nv = ((cur + step).clamp(0.05, 1.50) * 100.0).round() / 100.0;
+                        a.settings["volume"] = serde_json::json!(nv);
+                        out_vol = Some(nv);
+                    });
+                    res.map(|_| out_vol)
+                } {
+                    self.emit_state_changed();
+                    self.animator.show_feedback(
+                        "SFX VOL",
+                        format!("{}%", (next_vol * 100.0).round() as u32),
+                        Some((next_vol as f32 / 1.5).clamp(0.0, 1.0)),
+                    );
+                }
+            }
         }
     }
 

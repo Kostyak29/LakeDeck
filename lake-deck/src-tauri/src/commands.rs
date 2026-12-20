@@ -329,6 +329,16 @@ pub fn refresh_serial_ports(svc: State<'_, Arc<AppServices>>) -> Vec<String> {
 }
 
 #[tauri::command]
+pub async fn reboot_macropad(
+    app: AppHandle,
+    svc: State<'_, Arc<AppServices>>,
+) -> Result<String, String> {
+    let msg = svc.devices.reboot_macropad().await?;
+    let _ = app.emit("device-status-changed", svc.devices.status());
+    Ok(msg)
+}
+
+#[tauri::command]
 pub fn get_snapshot(svc: State<'_, Arc<AppServices>>) -> FullUiSnapshot {
     build_snapshot(&svc)
 }
@@ -1059,6 +1069,27 @@ pub async fn trigger_slot_test(svc: State<'_, Arc<AppServices>>, slot_index: u8)
     svc.executor.handle_key_event(slot_index, true);
     tokio::time::sleep(std::time::Duration::from_millis(90)).await;
     svc.executor.handle_key_event(slot_index, false);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn trigger_slot_long_test(
+    svc: State<'_, Arc<AppServices>>,
+    slot_index: u8,
+) -> Result<(), String> {
+    let slot = svc
+        .store
+        .effective_slots()
+        .get(slot_index as usize)
+        .cloned()
+        .ok_or_else(|| "Slot out of range".to_string())?;
+    let SlotConfig::Action { action } = slot else {
+        return Err("No action in this slot".to_string());
+    };
+    let lp = action
+        .long_press
+        .ok_or_else(|| "Long press is not enabled for this key".to_string())?;
+    svc.executor.execute_action(&lp, Some(slot_index)).await;
     Ok(())
 }
 

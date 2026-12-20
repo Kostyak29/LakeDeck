@@ -665,7 +665,7 @@ body.is-resizing * {
   box-shadow: 0 0 0 2px var(--ok), 0 0 18px rgba(61, 220, 151, 0.45);
 }
 
-/* Device Canvas (Physical 1:1 LAKE Macropad 3x3 layout) */
+/* Device Canvas (Physical 1:1 LakeDeck layout) */
 .canvas-area {
   display: flex;
   flex-direction: column;

@@ -386,6 +386,33 @@ fn write_if_changed(path: &Path, bytes: &[u8]) -> Result<bool> {
     Ok(true)
 }
 
+/// Write `lake_state.json` onto RP2040 QSPI flash ONLY when semantic content changed,
+/// ignoring volatile fields like `saved_at_ms` and `active_page_index` so page switches
+/// or timestamp bumps never trigger CPU-halting flash sector erases.
+fn write_state_if_changed(path: &Path, new_bytes: &[u8]) -> Result<bool> {
+    if let Ok(existing_bytes) = fs::read(path) {
+        if existing_bytes == new_bytes {
+            return Ok(false);
+        }
+        if let (Ok(mut old_val), Ok(mut new_val)) = (
+            serde_json::from_slice::<Value>(&existing_bytes),
+            serde_json::from_slice::<Value>(new_bytes),
+        ) {
+            if let (Some(om), Some(nm)) = (old_val.as_object_mut(), new_val.as_object_mut()) {
+                om.remove("saved_at_ms");
+                nm.remove("saved_at_ms");
+                om.remove("active_page_index");
+                nm.remove("active_page_index");
+                if om == nm {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    fs::write(path, new_bytes).with_context(|| format!("Failed to write {}", path.display()))?;
+    Ok(true)
+}
+
 struct MirrorCtx<'a> {
     assets_dir: &'a Path,
     referenced: HashSet<String>,
@@ -520,17 +547,21 @@ pub fn save_full_state_to_rp2040(
         }
     }
 
-    // Compact JSON saves precious RP2040 flash bytes
+    // Compact JSON saves precious RP2040 flash bytes; skip erase/write if only volatile fields changed
     let state_bytes = serde_json::to_vec(&portable)?;
-    write_if_changed(&mount.join(RP2040_STATE_FILE), &state_bytes)?;
+    write_state_if_changed(&mount.join(RP2040_STATE_FILE), &state_bytes)?;
 
-    // Keep standalone KMK config.json + oled.bmp synced
+    // Keep standalone KMK config.json synced
     let kmk_cfg = build_kmk_config_json(active_profile, state.settings.led_count);
     let kmk_bytes = serde_json::to_vec(&kmk_cfg)?;
     write_if_changed(&mount.join("config.json"), &kmk_bytes)?;
 
-    let bmp = encode_bmp_1bit(oled_frame);
-    write_if_changed(&mount.join("oled.bmp"), &bmp)?;
+    // Only rewrite oled.bmp when standalone OLED image mode uses it (or missing on first setup)
+    let bmp_path = mount.join("oled.bmp");
+    if active_profile.oled.mode == crate::state::models::OledMode::Media || !bmp_path.exists() {
+        let bmp = encode_bmp_1bit(oled_frame);
+        write_if_changed(&bmp_path, &bmp)?;
+    }
 
     let (after_free, _) = query_fs_space(mount);
     Ok(Rp2040SyncReport {
@@ -825,7 +856,7 @@ pub fn flash_firmware_zip(
     let SanitizedFirmwareZip { selected, .. } = sanitize_zip_entries(zip_path)?;
 
     // Backup existing core firmware scripts into backups_dir before overwriting
-    let core_files = ["boot.py", "code.py", "lake_host.py", "lake_rgb.py"];
+    let core_files = ["boot.py", "code.py", "lake_boot.py", "lake_host.py", "lake_rgb.py"];
     let mut backup_path_out: Option<String> = None;
     let existing_core: Vec<&str> = core_files
         .iter()

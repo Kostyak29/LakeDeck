@@ -31,6 +31,7 @@ export const api = {
   syncCircuitpy: () => invoke<string>("sync_circuitpy"),
   loadFromRp2040: () => invoke<FullUiSnapshot>("load_from_rp2040"),
   refreshSerialPorts: () => invoke<string[]>("refresh_serial_ports"),
+  rebootMacropad: () => invoke<string>("reboot_macropad"),
   simulateKey: (keyIdx: number, down: boolean) =>
     invoke<void>("simulate_key_event", { keyIdx, down }),
   simulateEncoderRotate: (delta: number) =>
@@ -39,6 +40,8 @@ export const api = {
     invoke<void>("simulate_encoder_press", { down }),
   triggerSlotTest: (slotIndex: number) =>
     invoke<void>("trigger_slot_test", { slotIndex }),
+  triggerSlotLongTest: (slotIndex: number) =>
+    invoke<void>("trigger_slot_long_test", { slotIndex }),
 
   switchProfile: (profileId: string) =>
     invoke<FullUiSnapshot>("switch_profile", { profileId }),

@@ -9,7 +9,7 @@
   "oled": {
     "mode": "auto",
     "flip": false,
-    "header": "LAKE 3x3",
+    "header": "LakeDeck",
     "lines": [
       "Welcome, LAKE!",
       "Custom Macropad",

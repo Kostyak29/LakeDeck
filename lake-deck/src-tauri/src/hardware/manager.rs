@@ -111,6 +111,52 @@ impl DeviceManager {
         }
     }
 
+    /// Cleanly reboot RP2040: try framed CMD_SOFT_REBOOT on CDC data port first;
+    /// if disconnected or unresponsive (e.g. frozen Python loop), fall back to REPL Ctrl-C + Ctrl-D.
+    /// Triggers reconnect so HOST mode, OLED, and RGB restore automatically.
+    pub async fn reboot_macropad(&self) -> Result<String, String> {
+        let port_hint = self.serial.current_info().and_then(|i| i.port);
+        let prev_pong = self.serial.last_pong_seq();
+        let sent_cdc = self.trigger_soft_reboot();
+
+        if sent_cdc {
+            let mut acked = false;
+            for _ in 0..12 {
+                tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                if self.serial.last_pong_seq() != prev_pong {
+                    acked = true;
+                    break;
+                }
+            }
+            if acked {
+                // Give RP2040 supervisor.reload() time to restart cleanly before re-probing
+                tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+                self.serial.request_reconnect();
+                return Ok("Macropad rebooted (USB CDC) — reconnecting...".to_string());
+            }
+        }
+
+        // Fallback: interrupt & soft-reboot via CircuitPython REPL console port
+        let repl_res = tokio::task::spawn_blocking(move || {
+            crate::hardware::serial_cdc::reboot_via_console_port(port_hint.as_deref())
+        })
+        .await
+        .map_err(|e| e.to_string())?;
+
+        match repl_res {
+            Ok(console_port) => {
+                tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+                self.serial.request_reconnect();
+                Ok(format!(
+                    "Force-rebooted macropad via REPL ({console_port}) — reconnecting..."
+                ))
+            }
+            Err(e) => Err(format!(
+                "Could not reboot macropad ({e}). Try replugging USB-C."
+            )),
+        }
+    }
+
     pub fn attach_app(&self, handle: AppHandle) {
         *self.app_handle.write().unwrap() = Some(handle);
     }

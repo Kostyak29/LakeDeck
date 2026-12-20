@@ -5,6 +5,7 @@ import type {
   CropMode,
   DitherAlgorithm,
   EncoderConfig,
+  EncoderHoldMode,
   FullUiSnapshot,
   OledConfig,
   RgbConfig,
@@ -374,62 +375,148 @@ export const PropertyInspector: React.FC<Props> = ({
           />
         ) : slotTab === "long" ? (
           <div className="card-box" style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-            <div className="row" style={{ justifyContent: "space-between" }}>
+            <div className="row" style={{ justifyContent: "space-between", gap: 8 }}>
               <span style={{ color: "var(--accent-bright)" }}>
-                Long Press Action (&ge; {snap.state.settings.long_press_ms} ms)
+                Long Press Action (&gt;= {snap.state.settings.long_press_ms} ms)
               </span>
               {action.long_press ? (
-                <button
-                  className="small danger"
-                  onClick={() => onUpdateAction(action.id, { ...action, long_press: null })}
-                >
-                  Disable Long Press
-                </button>
+                <div className="row" style={{ gap: 6 }}>
+                  <button
+                    type="button"
+                    className="small ok"
+                    onClick={() =>
+                      api
+                        .triggerSlotLongTest(hs.index)
+                        .catch((e) => onToast(String(e), true))
+                    }
+                  >
+                    ▶ TEST LONG
+                  </button>
+                  <button
+                    type="button"
+                    className="small danger"
+                    onClick={() => onUpdateAction(action.id, { ...action, long_press: null })}
+                  >
+                    Disable Long Press
+                  </button>
+                </div>
               ) : (
                 <button
+                  type="button"
                   className="small primary"
-                  onClick={() =>
+                  onClick={() => {
+                    const isRgb = action.action_uuid === "builtin.hardware_rgb";
+                    const isOled = action.action_uuid === "builtin.hardware_oled";
+                    const defUuid = isRgb
+                      ? "builtin.hardware_rgb"
+                      : isOled
+                        ? "builtin.hardware_oled"
+                        : "builtin.hotkey";
+                    const desc = snap.builtin_actions.find((d) => d.uuid === defUuid);
+                    const defSettings = isRgb
+                      ? { command: "brightness_delta", mode: "breathing", delta: 20 }
+                      : isOled
+                        ? { command: "brightness_delta", delta: 15 }
+                        : desc
+                          ? { ...desc.default_settings }
+                          : { combo: "CmdOrCtrl+Shift+A" };
                     onUpdateAction(action.id, {
                       ...action,
                       long_press: {
                         ...action,
                         id: crypto.randomUUID(),
+                        plugin_uuid: null,
                         long_press: null,
-                        action_uuid: "builtin.hotkey",
-                        name: "Long Hotkey",
-                        settings: { combo: "CmdOrCtrl+Shift+A" },
+                        action_uuid: defUuid,
+                        name: desc?.name ?? "Long Press Action",
+                        active_state: 0,
+                        settings: defSettings,
                       },
-                    })
-                  }
+                    });
+                  }}
                 >
                   Enable Long Press
                 </button>
               )}
             </div>
-            {action.long_press && (
-              <ActionSettingsForm
-                action={action.long_press}
-                snap={snap}
-                multiTab={multiTab}
-                setMultiTab={setMultiTab}
-                onChange={(nextLp) => onUpdateAction(action.id, { ...action, long_press: nextLp })}
-                onImportMedia={onImportMedia}
-                onAddPage={onAddPage}
-                onToast={onToast}
+            {action.long_press && (() => {
+              const lp = action.long_press;
+              const lpCatalog = snap.builtin_actions.filter((d) => d.uuid !== "builtin.folder");
+              const grouped = Array.from(
+                lpCatalog.reduce((map, d) => {
+                  const arr = map.get(d.category) ?? [];
+                  arr.push(d);
+                  map.set(d.category, arr);
+                  return map;
+                }, new Map<string, typeof lpCatalog>())
+              );
+              return (
+                <>
+                  <div className="field">
+                    <label>Action Type</label>
+                    <select
+                      value={lp.action_uuid}
+                      onChange={(e) => {
+                        const nextDesc = lpCatalog.find((d) => d.uuid === e.target.value);
+                        if (!nextDesc) return;
+                        onUpdateAction(action.id, {
+                          ...action,
+                          long_press: {
+                            ...lp,
+                            plugin_uuid: null,
+                            action_uuid: nextDesc.uuid,
+                            name: nextDesc.name,
+                            active_state: 0,
+                            settings: { ...nextDesc.default_settings },
+                            long_press: null,
+                          },
+                        });
+                      }}
+                    >
+                      {grouped.map(([cat, items]) => (
+                        <optgroup key={cat} label={cat}>
+                          {items.map((item) => (
+                            <option key={item.uuid} value={item.uuid}>
+                              {item.name}
+                            </option>
+                          ))}
+                        </optgroup>
+                      ))}
+                    </select>
+                  </div>
+                  <ActionSettingsForm
+                    action={lp}
+                    snap={snap}
+                    multiTab={multiTab}
+                    setMultiTab={setMultiTab}
+                    onChange={(nextLp) => onUpdateAction(action.id, { ...action, long_press: nextLp })}
+                    onImportMedia={onImportMedia}
+                    onAddPage={onAddPage}
+                    onToast={onToast}
+                  />
+                </>
+              );
+            })()}
+          </div>
+        ) : (
+          <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <ActionSettingsForm
+              action={action}
+              snap={snap}
+              multiTab={multiTab}
+              setMultiTab={setMultiTab}
+              onChange={(next) => onUpdateAction(action.id, next)}
+              onImportMedia={onImportMedia}
+              onAddPage={onAddPage}
+              onToast={onToast}
+            />
+            {!hs.is_auto_back && (
+              <EncoderHoldSelector
+                action={action}
+                onChange={(mode) => onUpdateAction(action.id, { ...action, encoder_hold: mode })}
               />
             )}
           </div>
-        ) : (
-          <ActionSettingsForm
-            action={action}
-            snap={snap}
-            multiTab={multiTab}
-            setMultiTab={setMultiTab}
-            onChange={(next) => onUpdateAction(action.id, next)}
-            onImportMedia={onImportMedia}
-            onAddPage={onAddPage}
-            onToast={onToast}
-          />
         )}
       </div>
     </section>
@@ -573,6 +660,86 @@ const VisualEditor: React.FC<{
           <option value="none">None</option>
         </select>
       </div>
+    </div>
+  );
+};
+
+const ENCODER_HOLD_LABELS: Record<Exclude<EncoderHoldMode, "auto">, string> = {
+  none: "Off (Instant Press)",
+  rgb_brightness: "RGB Brightness",
+  rgb_speed: "RGB Speed",
+  rgb_hue: "RGB Hue",
+  rgb_saturation: "RGB Saturation",
+  rgb_mode: "RGB Mode",
+  oled_brightness: "OLED Brightness",
+  oled_mode: "OLED Mode",
+  system_volume: "System Volume",
+  media_track: "Media Prev / Next",
+  page: "Switch Page",
+  profile: "Switch Profile",
+  sound_volume: "Soundboard Volume",
+};
+
+function resolveAutoEncoderHoldLabel(action: ActionInstance): string {
+  const cmd = action.settings?.command;
+  switch (action.action_uuid) {
+    case "builtin.hardware_rgb":
+      if (cmd === "set_mode" || cmd === "cycle_mode") return "RGB Mode";
+      if (cmd === "speed_delta") return "RGB Speed";
+      if (cmd === "hue_delta") return "RGB Hue";
+      if (cmd === "sat_delta") return "RGB Saturation";
+      return "RGB Brightness";
+    case "builtin.hardware_oled":
+      return cmd === "cycle_mode" ? "OLED Mode" : "OLED Brightness";
+    case "builtin.media":
+      return cmd === "play_pause" || cmd === "next" || cmd === "prev"
+        ? "Media Prev / Next"
+        : "System Volume";
+    case "builtin.switch_page":
+      return "Switch Page";
+    case "builtin.switch_profile":
+      return "Switch Profile";
+    case "builtin.soundboard":
+      return action.settings?.stop_all ? "Off" : "Soundboard Volume";
+    default:
+      return "Off";
+  }
+}
+
+const EncoderHoldSelector: React.FC<{
+  action: ActionInstance;
+  onChange: (mode: EncoderHoldMode) => void;
+}> = ({ action, onChange }) => {
+  const val: EncoderHoldMode = action.encoder_hold ?? "auto";
+  const autoLbl = resolveAutoEncoderHoldLabel(action);
+  const active = val === "auto" ? autoLbl !== "Off" : val !== "none";
+  return (
+    <div
+      className="card-box row"
+      style={{ justifyContent: "space-between", gap: 10, padding: "7px 10px" }}
+    >
+      <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+        <span style={{ fontSize: 14, color: active ? "var(--oled-blue)" : "var(--muted)" }}>
+          Hold Key + Turn EC11 Encoder
+        </span>
+        <span style={{ fontSize: 12, color: "var(--muted)" }}>
+          {active
+            ? "Hold this key and twist the knob to adjust live (skips click on release)"
+            : "Pick any parameter to adjust with EC11 while holding this key"}
+        </span>
+      </div>
+      <select
+        style={{ width: 210 }}
+        value={val}
+        onChange={(e) => onChange(e.target.value as EncoderHoldMode)}
+      >
+        <option value="auto">Auto ({autoLbl})</option>
+        {(Object.keys(ENCODER_HOLD_LABELS) as Exclude<EncoderHoldMode, "auto">[]).map((k) => (
+          <option key={k} value={k}>
+            {ENCODER_HOLD_LABELS[k]}
+          </option>
+        ))}
+      </select>
     </div>
   );
 };
@@ -864,27 +1031,42 @@ const ActionSettingsForm: React.FC<{
               <option value="toggle_flip">Toggle Flip 180°</option>
             </select>
           </div>
-          {s.command === "brightness_delta" && (
+          {(s.command === "brightness_delta" || s.command === "cycle_mode" || !s.command) && (
             <div className="field">
-              <label>Delta (-100..100)</label>
-              <input type="number" value={s.delta ?? 15} onChange={(e) => patch({ delta: Number(e.target.value) })} />
+              <label>{s.command === "brightness_delta" ? "Delta (+/- step)" : "Direction (1 / -1)"}</label>
+              <input
+                type="number"
+                value={s.delta ?? (s.command === "brightness_delta" ? 15 : 1)}
+                onChange={(e) => patch({ delta: Number(e.target.value) })}
+              />
             </div>
           )}
         </div>
       );
 
-    case "builtin.hardware_rgb":
+    case "builtin.hardware_rgb": {
+      const cmd = s.command || "toggle";
+      const needsDelta =
+        cmd === "brightness_delta" ||
+        cmd === "speed_delta" ||
+        cmd === "hue_delta" ||
+        cmd === "sat_delta" ||
+        cmd === "cycle_mode";
       return (
         <div className="card-box form-grid">
           <div className="field">
             <label>RGB Command</label>
-            <select value={s.command || "toggle"} onChange={(e) => patch({ command: e.target.value })}>
+            <select value={cmd} onChange={(e) => patch({ command: e.target.value })}>
               <option value="toggle">Toggle On / Off</option>
               <option value="set_mode">Set Mode</option>
+              <option value="cycle_mode">Cycle Mode</option>
               <option value="brightness_delta">Brightness +/-</option>
+              <option value="speed_delta">Speed +/-</option>
+              <option value="hue_delta">Hue +/-</option>
+              <option value="sat_delta">Saturation +/-</option>
             </select>
           </div>
-          {s.command === "set_mode" && (
+          {cmd === "set_mode" && (
             <div className="field">
               <label>Mode</label>
               <select value={s.mode || "breathing"} onChange={(e) => patch({ mode: e.target.value })}>
@@ -899,14 +1081,30 @@ const ActionSettingsForm: React.FC<{
               </select>
             </div>
           )}
-          {s.command === "brightness_delta" && (
+          {needsDelta && (
             <div className="field">
-              <label>Delta</label>
-              <input type="number" value={s.delta ?? 15} onChange={(e) => patch({ delta: Number(e.target.value) })} />
+              <label>
+                {cmd === "cycle_mode" ? "Direction (1 / -1)" : "Delta (+/- step)"}
+              </label>
+              <input
+                type="number"
+                value={
+                  s.delta ??
+                  (cmd === "brightness_delta"
+                    ? 15
+                    : cmd === "hue_delta"
+                      ? 8
+                      : cmd === "sat_delta"
+                        ? 10
+                        : 1)
+                }
+                onChange={(e) => patch({ delta: Number(e.target.value) })}
+              />
             </div>
           )}
         </div>
       );
+    }
 
     case "builtin.multi_action":
     case "builtin.multi_action_switch": {

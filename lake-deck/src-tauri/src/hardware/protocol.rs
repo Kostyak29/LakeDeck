@@ -87,8 +87,8 @@ impl DeviceInfo {
             oled_h: OLED_HEIGHT as u16,
             led_count,
             fw_major: 1,
-            fw_minor: 2,
-            name: "LAKE Macropad 3x3 (Virtual)".to_string(),
+            fw_minor: 3,
+            name: "LakeDeck (Virtual)".to_string(),
             port: None,
             is_virtual: true,
         }
@@ -112,7 +112,7 @@ impl DeviceInfo {
             fw_major: payload[9],
             fw_minor: payload[10],
             name: if name.is_empty() {
-                "LAKE Macropad 3x3".to_string()
+                "LakeDeck".to_string()
             } else {
                 name
             },

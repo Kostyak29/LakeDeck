@@ -1,7 +1,7 @@
 use clap::Parser;
 use serde_json::json;
 
-pub const UDEV_RULES_CONTENT: &str = r#"# RP2040-Zero (LAKE Macropad 3x3) — CircuitPython / Raspberry Pi VID:PID
+pub const UDEV_RULES_CONTENT: &str = r#"# RP2040-Zero (LakeDeck) — CircuitPython / Raspberry Pi VID:PID
 SUBSYSTEM=="tty", ATTRS{idVendor}=="2e8a", MODE="0666", GROUP="plugdev"
 SUBSYSTEM=="tty", ATTRS{idVendor}=="239a", MODE="0666", GROUP="plugdev"
 SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", MODE="0666", GROUP="plugdev"
@@ -9,7 +9,7 @@ SUBSYSTEM=="usb", ATTRS{idVendor}=="239a", MODE="0666", GROUP="plugdev"
 "#;
 
 #[derive(Debug, Parser)]
-#[command(name = "lake-deck", version, about = "LAKE Deck — Desktop studio for LAKE Macropad 3x3")]
+#[command(name = "lake-deck", version, about = "LakeDeck — Desktop studio")]
 pub struct CliArgs {
     /// Start minimized in system tray
     #[arg(long)]

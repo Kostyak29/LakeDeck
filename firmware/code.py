@@ -1,5 +1,5 @@
 # ==============================================================================
-# LAKE Macropad 3x3 — JSON-driven KMK Firmware (Zero-Reboot Live Host Mode)
+# LakeDeck — JSON-driven KMK Firmware (Zero-Reboot Live Host Mode)
 # ==============================================================================
 # Disable CircuitPython auto-reload FIRST so saving lake_state.json / config.json
 # / oled.bmp from LAKE Deck NEVER restarts the macropad!
@@ -12,8 +12,30 @@ except Exception:
 import gc
 import json
 import os
+import sys
+import time
 import board
 import busio
+
+# Show dual-zone OLED boot logo ("ЛЕЙК") immediately while KMK loads
+_boot_logo_ts = None
+try:
+    _b_flip = False
+    _b_bri = 85
+    try:
+        with open("config.json", "r") as _f:
+            _o = json.load(_f).get("oled", {})
+            _b_flip = bool(_o.get("flip", False))
+            _b_bri = int(_o.get("brightness", 85))
+    except Exception:
+        pass
+    from lake_boot import show_boot_logo as _show_boot_logo
+    _boot_logo_ts = _show_boot_logo(flip=_b_flip, brightness=_b_bri)
+    del _show_boot_logo
+    sys.modules.pop("lake_boot", None)
+except Exception as _bl_err:
+    print("Boot logo skipped:", _bl_err)
+gc.collect()
 
 # Import LakeHostModule early while heap is unfragmented (avoids MemoryError on RP2040)
 _LakeHostModule = None
@@ -41,7 +63,7 @@ def load_config():
         print("Config load error, using fallback:", e)
         return {
             "rgb": {"enabled": True, "mode": "breathing", "hue": 200, "sat": 235, "val": 80, "led_count": 24},
-            "oled": {"mode": "auto", "flip": False, "brightness": 85, "header": "LAKE 3x3", "lines": ["Ready", "", ""]},
+            "oled": {"mode": "auto", "flip": False, "brightness": 85, "header": "LakeDeck", "lines": ["Ready", "", ""]},
             "layers": [{
                 "name": "BASE",
                 "keys": [{"label": f"K{i+1}", "type": "key", "value": f"F{13+i}"} for i in range(9)],
@@ -95,10 +117,10 @@ keyboard.matrix = KeysScanner(
     interval=0.004,
 )
 
-# --- 3. EC11 Rotary Encoder (A=GP13, B=GP12 swapped vs schematic, SW=GP14) ---
+# --- 3. EC11 Rotary Encoder (A=GP13, B=GP12 swapped vs schematic, SW=GP14, inverted) ---
 encoder_handler = EncoderHandler()
 keyboard.modules.append(encoder_handler)
-encoder_handler.pins = ((board.GP13, board.GP12, board.GP14, False),)
+encoder_handler.pins = ((board.GP13, board.GP12, board.GP14, True),)
 
 # --- 4. WS2812B LED Ring on GP2 ---
 rgb_cfg = cfg.get("rgb", {})
@@ -129,7 +151,7 @@ rgb = RGB(
     breathe_center=max(10, min(27, int(rgb_cfg.get("breathe_center", 14)))) / 10.0,
     knight_effect_length=max(1, min(12, int(rgb_cfg.get("effect_length", 4)))),
     reverse_animation=bool(rgb_cfg.get("reverse", False)),
-    refresh_rate=30,
+    refresh_rate=20,
 )
 keyboard.extensions.append(rgb)
 
@@ -147,7 +169,7 @@ def _build_oled_entries(o_cfg, l_cfg):
         entries.append(ImageEntry(image="oled.bmp", x=0, y=0))
     elif oled_mode == "text":
         from kmk.extensions.display import TextEntry
-        hdr = str(o_cfg.get("header", "LAKE 3x3"))[:20]
+        hdr = str(o_cfg.get("header", "LakeDeck"))[:20]
         entries.append(TextEntry(text=hdr, x=max(0, (128 - len(hdr) * 6) // 2), y=3))
         lines = o_cfg.get("lines", ["", "", ""])
         for idx, y_pos in enumerate((20, 34, 48)):
@@ -186,6 +208,12 @@ def _build_oled_entries(o_cfg, l_cfg):
 try:
     from kmk.extensions.display import Display
     from kmk.extensions.display.ssd1306 import SSD1306
+
+    # Keep boot logo visible briefly (~1.4s total including KMK import time)
+    if _boot_logo_ts is not None:
+        _rem = 1.4 - (time.monotonic() - _boot_logo_ts)
+        if _rem > 0:
+            time.sleep(_rem)
 
     i2c_bus = busio.I2C(scl=board.GP1, sda=board.GP0, frequency=400000)
     oled_driver = SSD1306(i2c=i2c_bus, device_address=0x3C)
@@ -245,6 +273,7 @@ def apply_kmk_config(new_cfg):
                 if target_mode == AnimationModes.USER:
                     target_mode = AnimationModes.BREATHING
                 rgb.animation_mode = target_mode if enabled else AnimationModes.OFF
+                rgb.enable = enabled
                 if rgb.pixels is not None:
                     if not enabled:
                         rgb.set_rgb_fill((0, 0, 0))
@@ -260,11 +289,15 @@ def apply_kmk_config(new_cfg):
             display.flip = bool(o_cfg.get("flip", False))
             display.brightness = min(1.0, max(0.05, float(o_cfg.get("brightness", 85)) / 100.0))
             if l_cfg:
-                try:
-                    display.entries = _build_oled_entries(o_cfg, l_cfg)
-                    display.prev_layer = None
-                except Exception:
-                    pass
+                if lake_host is not None and lake_host.mode == 1:
+                    # Defer KMK TextEntry rebuild until returning to standalone mode (saves heap & stalls)
+                    lake_host._pending_oled_cfg = (o_cfg, l_cfg)
+                else:
+                    try:
+                        display.entries = _build_oled_entries(o_cfg, l_cfg)
+                        display.prev_layer = None
+                    except Exception:
+                        pass
     except Exception as e:
         print("apply_kmk_config error:", e)
 
@@ -276,12 +309,18 @@ try:
         gc.collect()
         from lake_host import LakeHostModule as _LakeHostModule
 
+    def _rebuild_kmk_oled(o_cfg, l_cfg):
+        if display is not None:
+            display.entries = _build_oled_entries(o_cfg, l_cfg)
+
+    gc.collect()
     lake_host = _LakeHostModule(
         rgb=rgb,
         encoder_handler=encoder_handler,
         display=display,
         led_count=led_count,
         apply_cfg_fn=apply_kmk_config,
+        rebuild_oled_fn=_rebuild_kmk_oled,
     )
     lake_host.apply_rgb_from_dict(cfg.get("rgb", {}))
     keyboard.modules.insert(0, lake_host)

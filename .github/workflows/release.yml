@@ -23,7 +23,7 @@ jobs:
           fi
           mkdir -p dist-fw
           cd firmware
-          zip -r "../dist-fw/lake-macropad-fw-v${VER}.zip" boot.py code.py lake_host.py lake_rgb.py
+          zip -r "../dist-fw/lake-macropad-fw-v${VER}.zip" boot.py code.py lake_boot.py lake_host.py lake_rgb.py LAKE_Deck.html
       - name: Verify Firmware Tag Matches App Version
         if: startsWith(github.ref, 'refs/tags/v')
         shell: bash

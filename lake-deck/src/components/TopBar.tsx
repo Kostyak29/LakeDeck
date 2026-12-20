@@ -14,6 +14,8 @@ interface Props {
   onExportProfile: (destPath: string) => void;
   onImportProfile: (srcPath: string) => void;
   onSyncCircuitPy: () => void;
+  onRebootPad: () => void;
+  rebootBusy?: boolean;
   onOpenPlugins: () => void;
   onOpenSettings: (tab?: "general" | "device" | "firmware" | "updates" | "system") => void;
   onResetLayout: () => void;
@@ -31,6 +33,8 @@ export const TopBar: React.FC<Props> = ({
   onExportProfile,
   onImportProfile,
   onSyncCircuitPy,
+  onRebootPad,
+  rebootBusy = false,
   onOpenPlugins,
   onOpenSettings,
   onResetLayout,
@@ -88,6 +92,19 @@ export const TopBar: React.FC<Props> = ({
             title="Auto-saved to RP2040 flash (lake_state.json + config.json + oled.bmp) — click to force sync"
           >
             SYNC {Math.round(device.rp2040_storage.free_bytes / 1024)}KB
+          </button>
+        )}
+
+        {(isUsb || device.rp2040_storage.available) && (
+          <button
+            className="small"
+            disabled={rebootBusy}
+            onClick={onRebootPad}
+            title="Reboot RP2040 Macropad (USB CDC soft reboot; auto-falls back to REPL Ctrl-C/Ctrl-D if frozen)"
+            aria-label="Reboot Macropad"
+            style={{ padding: "3px 8px" }}
+          >
+            {rebootBusy ? "…" : "↻"}
           </button>
         )}
 

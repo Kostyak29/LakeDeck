@@ -16,6 +16,43 @@ MODE_MAP = {
 }
 
 
+def _hsv_to_buf(buf, off, hue, sat, val):
+    if sat == 0:
+        buf[off] = val
+        buf[off + 1] = val
+        buf[off + 2] = val
+        return
+    h6 = 6 * (hue & 0xFF)
+    frac = h6 & 0xFF
+    sxt = h6 >> 8
+    base = ((255 - sat) * val) >> 8
+    col = (val * sat * frac) >> 16
+    if sxt == 0:
+        buf[off] = val
+        buf[off + 1] = base + col
+        buf[off + 2] = base
+    elif sxt == 1:
+        buf[off] = val - col
+        buf[off + 1] = val
+        buf[off + 2] = base
+    elif sxt == 2:
+        buf[off] = base
+        buf[off + 1] = val
+        buf[off + 2] = base + col
+    elif sxt == 3:
+        buf[off] = base
+        buf[off + 1] = val - col
+        buf[off + 2] = val
+    elif sxt == 4:
+        buf[off] = base + col
+        buf[off + 1] = base
+        buf[off + 2] = val
+    else:
+        buf[off] = val
+        buf[off + 1] = base
+        buf[off + 2] = val - col
+
+
 class RgbFxEngine:
     def __init__(self, rgb, val_limit=VAL_LIMIT):
         self.rgb = rgb
@@ -36,11 +73,25 @@ class RgbFxEngine:
         self._dir = 1.0
         self._last = time.monotonic()
         self._flash_until = 0.0
+        self._buf = bytearray()
+        self._buf_n = 0
         if self.rgb is not None:
             try:
                 self.rgb.user_animation = self.tick
             except Exception:
                 pass
+
+    def _get_buf(self, rgb_ext, n):
+        pixels = rgb_ext.pixels
+        if pixels is None or len(pixels) != 1:
+            return None, None
+        np = pixels[0]
+        if getattr(np, "bpp", 3) != 3 or getattr(np, "n", 0) != n:
+            return None, None
+        if self._buf_n != n:
+            self._buf = bytearray(n * 3)
+            self._buf_n = n
+        return np, self._buf
 
     def show(self):
         if self.rgb is None or self.rgb.pixels is None:
@@ -86,8 +137,15 @@ class RgbFxEngine:
             self._hue = (self._hue + (-hr if rev else hr) * dt) % 256.0
             hb = int(self._hue)
             if m == 2:
-                for i in range(n):
-                    rgb_ext.set_hsv((hb + (i * 256) // n) & 0xFF, rgb_ext.sat, v, i)
+                np, buf = self._get_buf(rgb_ext, n)
+                if np is not None:
+                    sat = rgb_ext.sat
+                    for i in range(n):
+                        _hsv_to_buf(buf, i * 3, hb + (i * 256) // n, sat, v)
+                    np[:] = buf
+                else:
+                    for i in range(n):
+                        rgb_ext.set_hsv((hb + (i * 256) // n) & 0xFF, rgb_ext.sat, v, i)
             else:
                 rgb_ext.set_hsv_fill(hb & 0xFF, rgb_ext.sat, v)
             return
@@ -103,10 +161,23 @@ class RgbFxEngine:
                 self._pos, self._dir = mp, -1.0
             elif self._pos <= 0.0:
                 self._pos, self._dir = 0.0, 1.0
-            rgb_ext.set_rgb_fill((0, 0, 0))
             pos = int(self._pos)
-            for k in range(w):
-                rgb_ext.set_hsv(rgb_ext.hue, rgb_ext.sat, v, pos + k)
+            np, buf = self._get_buf(rgb_ext, n)
+            if np is not None:
+                c = hsv_to_rgb(rgb_ext.hue, rgb_ext.sat, v)
+                for i in range(n * 3):
+                    buf[i] = 0
+                cr, cg, cb = c[0], c[1], c[2]
+                for k in range(w):
+                    off = (pos + k) * 3
+                    buf[off] = cr
+                    buf[off + 1] = cg
+                    buf[off + 2] = cb
+                np[:] = buf
+            else:
+                rgb_ext.set_rgb_fill((0, 0, 0))
+                for k in range(w):
+                    rgb_ext.set_hsv(rgb_ext.hue, rgb_ext.sat, v, pos + k)
             return
 
         if m == 6:
@@ -115,17 +186,24 @@ class RgbFxEngine:
             lr = 2.5 + (spd - 1) * 4.5
             self._pos = (self._pos + (-lr if rev else lr) * dt) % n
             ph = self._pos
-            for i in range(n):
-                d = ((i - ph) % n) / float(n)
-                t = d * 2.0 if d < 0.5 else (1.0 - d) * 2.0
-                rgb_ext.set_rgb(
-                    (
-                        int(c1[0] + (c2[0] - c1[0]) * t),
-                        int(c1[1] + (c2[1] - c1[1]) * t),
-                        int(c1[2] + (c2[2] - c1[2]) * t),
-                    ),
-                    i,
-                )
+            r1, g1, b1 = c1[0], c1[1], c1[2]
+            dr, dg, db = c2[0] - r1, c2[1] - g1, c2[2] - b1
+            np, buf = self._get_buf(rgb_ext, n)
+            if np is not None:
+                inv_n = 1.0 / n
+                for i in range(n):
+                    d = ((i - ph) % n) * inv_n
+                    t = d * 2.0 if d < 0.5 else (1.0 - d) * 2.0
+                    off = i * 3
+                    buf[off] = int(r1 + dr * t)
+                    buf[off + 1] = int(g1 + dg * t)
+                    buf[off + 2] = int(b1 + db * t)
+                np[:] = buf
+            else:
+                for i in range(n):
+                    d = ((i - ph) % n) / float(n)
+                    t = d * 2.0 if d < 0.5 else (1.0 - d) * 2.0
+                    rgb_ext.set_rgb((int(r1 + dr * t), int(g1 + dg * t), int(b1 + db * t)), i)
             return
 
         if m == 7:
@@ -133,11 +211,23 @@ class RgbFxEngine:
             lr = 3.5 + (spd - 1) * 5.5
             self._pos = (self._pos + (-lr if rev else lr) * dt) % n
             head = int(self._pos) % n
-            rgb_ext.set_rgb_fill((0, 0, 0))
-            for k in range(tail):
-                idx = (head + k) % n if rev else (head - k) % n
-                f = 1.0 - (k / float(tail))
-                rgb_ext.set_hsv(rgb_ext.hue, rgb_ext.sat, int(v * f * f), idx)
+            np, buf = self._get_buf(rgb_ext, n)
+            if np is not None:
+                for i in range(n * 3):
+                    buf[i] = 0
+                hue = rgb_ext.hue
+                sat = rgb_ext.sat
+                for k in range(tail):
+                    idx = (head + k) % n if rev else (head - k) % n
+                    f = 1.0 - (k / tail)
+                    _hsv_to_buf(buf, idx * 3, hue, sat, int(v * f * f))
+                np[:] = buf
+            else:
+                rgb_ext.set_rgb_fill((0, 0, 0))
+                for k in range(tail):
+                    idx = (head + k) % n if rev else (head - k) % n
+                    f = 1.0 - (k / float(tail))
+                    rgb_ext.set_hsv(rgb_ext.hue, rgb_ext.sat, int(v * f * f), idx)
             return
 
         rgb_ext.set_hsv_fill(rgb_ext.hue, rgb_ext.sat, v)
@@ -170,16 +260,18 @@ class RgbFxEngine:
             self.rgb.sat = int(sat) & 0xFF
             self.rgb.val = self.val if self.enabled else 0
             self._flash_until = 0.0
-            self.rgb.enable = True
             if not self.enabled:
+                self.rgb.enable = False
                 self.rgb.animation_mode = AnimationModes.OFF
                 self.rgb.set_rgb_fill((0, 0, 0))
                 self.show()
             elif nm == 0:
+                self.rgb.enable = True
                 self.rgb.animation_mode = AnimationModes.STATIC
                 self.rgb.set_hsv_fill(self.rgb.hue, self.rgb.sat, self.val)
                 self.show()
             else:
+                self.rgb.enable = True
                 self.rgb.animation_mode = AnimationModes.USER
         except Exception:
             pass
@@ -218,12 +310,15 @@ class RgbFxEngine:
             self._flash_until = 0.0
             if self.rgb is not None:
                 try:
-                    self.rgb.enable = True
                     if not self.enabled:
+                        self.rgb.enable = False
                         self.rgb.set_rgb_fill((0, 0, 0))
                         self.show()
                     elif self.mode == 0:
+                        self.rgb.enable = True
                         self.rgb.set_hsv_fill(self.rgb.hue, self.rgb.sat, self.rgb.val)
                         self.show()
+                    else:
+                        self.rgb.enable = True
                 except Exception:
                     pass

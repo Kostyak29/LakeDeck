@@ -104,6 +104,7 @@ export const App: React.FC = () => {
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState<SettingsTab>("general");
   const [otaResult, setOtaResult] = useState<OtaCheckResult | null>(null);
+  const [rebootBusy, setRebootBusy] = useState(false);
   const otaCheckedRef = useRef(false);
   const [toast, setToast] = useState<{ msg: string; err: boolean } | null>(null);
   const [dialog, setDialog] = useState<DialogState | null>(null);
@@ -715,6 +716,18 @@ export const App: React.FC = () => {
             showToast(await api.syncCircuitpy());
           } catch (e) {
             showToast(String(e), true);
+          }
+        }}
+        rebootBusy={rebootBusy}
+        onRebootPad={async () => {
+          if (rebootBusy) return;
+          setRebootBusy(true);
+          try {
+            showToast(await api.rebootMacropad());
+          } catch (e) {
+            showToast(String(e), true);
+          } finally {
+            setRebootBusy(false);
           }
         }}
         onOpenPlugins={() => setShowPlugins(true)}

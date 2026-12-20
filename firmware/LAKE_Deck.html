@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LakeDeck</title>
+<style>
+  :root{--bg:#0d0c14;--card:#161422;--border:#2f2a42;--accent:#9b6dff;--yellow:#ffd84d;--blue:#4fd4ff;--ok:#3ddc97;--text:#f3f1fa;--muted:#9892b0}
+  *{box-sizing:border-box}
+  body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;background:radial-gradient(circle at 50% 0%,#211a3a 0%,var(--bg) 60%);color:var(--text);font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;line-height:1.55}
+  .card{width:100%;max-width:560px;background:var(--card);border:2px solid var(--border);border-radius:14px;padding:28px;box-shadow:0 18px 60px rgba(0,0,0,.55),0 0 0 1px rgba(155,109,255,.18)}
+  .badge{display:inline-block;padding:3px 10px;border-radius:999px;font-size:12px;color:var(--ok);border:1px solid var(--ok);background:rgba(61,220,151,.1);margin-bottom:12px}
+  h1{margin:0 0 6px;font-size:24px;color:var(--yellow);letter-spacing:.5px}
+  p{margin:0 0 18px;color:var(--muted);font-size:14px}
+  .btns{display:flex;flex-wrap:wrap;gap:10px;margin:0 0 20px}
+  a.btn{flex:1 1 220px;display:inline-flex;align-items:center;justify-content:center;gap:8px;padding:12px 16px;border-radius:10px;text-decoration:none;font-weight:700;font-size:14px;border:2px solid var(--border);transition:.15s}
+  a.primary{background:var(--accent);border-color:#c4a7ff;color:#0d0c14}
+  a.primary:hover{filter:brightness(1.1)}
+  a.secondary{background:#1f1b30;color:var(--blue);border-color:var(--blue)}
+  a.secondary:hover{background:#282240}
+  .box{background:#110f1b;border:1px solid var(--border);border-radius:10px;padding:14px 16px;font-size:13px;margin-bottom:16px}
+  .box b{display:block;color:var(--blue);margin-bottom:8px;font-size:13px}
+  ul{margin:0;padding-left:18px;display:grid;gap:6px;color:var(--text)}
+  .note{font-size:12px;color:var(--muted);border-top:1px solid var(--border);padding-top:12px}
+  code{color:var(--yellow);font-size:12px}
+</style>
+</head>
+<body>
+  <main class="card">
+    <span class="badge">Персональний пульт керування</span>
+    <h1>LakeDeck</h1>
+    <p>Настільний макропад для швидкої роботи, музики, стрімів і повсякденних задач. Усі кнопки, екран, підсвітка та профілі налаштовуються у програмі <strong>LAKE Deck</strong> (Windows / macOS / Linux).</p>
+
+    <div class="btns">
+      <a class="btn primary" href="https://github.com/Kostyak29/LakeDeck/releases/latest" target="_blank" rel="noopener">↓ Завантажити LAKE Deck</a>
+      <a class="btn secondary" href="https://github.com/Kostyak29/LakeDeck" target="_blank" rel="noopener">GitHub: Kostyak29/LakeDeck</a>
+    </div>
+
+    <div class="box">
+      <b>Що вміє пристрій</b>
+      <ul>
+        <li><strong>Швидкі дії на кожну кнопку:</strong> гарячі клавіші, текст і макроси, запуск програм, відкриття сайтів, керування медіа, звукові ефекти та ланцюжки дій.</li>
+        <li><strong>Подвійний режим натискання:</strong> окрема дія на короткий тап і будь-яка інша команда на довге утримання.</li>
+        <li><strong>Розумна крутилка:</strong> регулює гучність і паузу звуку, а якщо затиснути потрібну клавішу — дозволяє на льоту крутити яскравість, режим, колір, сторінки чи гучність кліпу.</li>
+        <li><strong>Сторінки, папки й профілі:</strong> створюй скільки завгодно наборів клавіш під роботу, монтаж чи ігри — додаток може перемикати їх автоматично під активну програму.</li>
+        <li><strong>Екран і підсвітка:</strong> показує назви кнопок, активну сторінку, підказки дій, текст, картинки або GIF; підсвітка має ефекти, кольори та реакцію на натискання.</li>
+        <li><strong>Завжди готовий до роботи:</strong> усі налаштування зберігаються на самому пристрої, тож він працює навіть без запущеної програми.</li>
+      </ul>
+    </div>
+
+    <div class="note">
+      Не видаляй службові файли з цього диска, щоб макропад продовжував працювати й пам'ятав налаштування.<br>
+      Пряме посилання: <a href="https://github.com/Kostyak29/LakeDeck" style="color:var(--blue)">github.com/Kostyak29/LakeDeck</a>
+    </div>
+  </main>
+</body>
+</html>

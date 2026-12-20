@@ -3,7 +3,7 @@ import supervisor
 # Optional: give the USB HID device a nice name
 supervisor.set_usb_identification(
     manufacturer="LAKE DIY",
-    product="LAKE Macropad 3x3",
+    product="LakeDeck",
 )
 
 # Enable dual USB CDC (console + raw binary data channel for LAKE Deck Host Mode)

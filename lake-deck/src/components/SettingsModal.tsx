@@ -372,7 +372,7 @@ export const SettingsModal: React.FC<Props> = ({
                         setDraft({ ...draft, serial_port_override: e.target.value || null })
                       }
                     >
-                      <option value="">Auto Detect (LAKE Macropad)</option>
+                      <option value="">Auto Detect (LakeDeck)</option>
                       {snap.available_ports.map((p) => (
                         <option key={p} value={p}>{p}</option>
                       ))}
@@ -397,6 +397,23 @@ export const SettingsModal: React.FC<Props> = ({
                     RP2040 On-Board Flash Storage
                   </span>
                   <div className="row">
+                    <button
+                      className="small"
+                      disabled={fwBusy || !(snap.device.real_connected || rs.available)}
+                      onClick={async () => {
+                        setFwBusy(true);
+                        try {
+                          onToast(await api.rebootMacropad());
+                        } catch (e) {
+                          onToast(String(e), true);
+                        } finally {
+                          setFwBusy(false);
+                        }
+                      }}
+                      title="Soft reboot RP2040 (auto-falls back to REPL Ctrl-C/Ctrl-D if frozen)"
+                    >
+                      {fwBusy ? "Rebooting…" : "↻ Reboot Pad"}
+                    </button>
                     <button
                       className="small ok"
                       disabled={!rs.available}

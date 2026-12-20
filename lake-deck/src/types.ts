@@ -37,6 +37,22 @@ export interface VisualConfig {
   adjustments: ImageAdjustments;
 }
 
+export type EncoderHoldMode =
+  | "auto"
+  | "none"
+  | "rgb_brightness"
+  | "rgb_speed"
+  | "rgb_hue"
+  | "rgb_saturation"
+  | "rgb_mode"
+  | "oled_brightness"
+  | "oled_mode"
+  | "system_volume"
+  | "media_track"
+  | "page"
+  | "profile"
+  | "sound_volume";
+
 export interface ActionInstance {
   id: string;
   action_uuid: string;
@@ -47,6 +63,7 @@ export interface ActionInstance {
   active_state: number;
   settings: Record<string, any>;
   long_press: ActionInstance | null;
+  encoder_hold?: EncoderHoldMode;
 }
 
 export interface FolderNode {

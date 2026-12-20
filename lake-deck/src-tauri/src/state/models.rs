@@ -144,6 +144,26 @@ impl Default for VisualConfig {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum EncoderHoldMode {
+    #[default]
+    Auto,
+    None,
+    RgbBrightness,
+    RgbSpeed,
+    RgbHue,
+    RgbSaturation,
+    RgbMode,
+    OledBrightness,
+    OledMode,
+    SystemVolume,
+    MediaTrack,
+    Page,
+    Profile,
+    SoundVolume,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ActionInstance {
     pub id: String,
@@ -164,6 +184,8 @@ pub struct ActionInstance {
     pub settings: Value,
     #[serde(default)]
     pub long_press: Option<Box<ActionInstance>>,
+    #[serde(default)]
+    pub encoder_hold: EncoderHoldMode,
 }
 
 impl ActionInstance {
@@ -188,6 +210,43 @@ impl ActionInstance {
             active_state: 0,
             settings,
             long_press: None,
+            encoder_hold: EncoderHoldMode::Auto,
+        }
+    }
+
+    pub fn resolve_encoder_hold_mode(&self) -> EncoderHoldMode {
+        if self.plugin_uuid.is_some() {
+            return EncoderHoldMode::None;
+        }
+        if self.encoder_hold != EncoderHoldMode::Auto {
+            return self.encoder_hold.clone();
+        }
+        match self.action_uuid.as_str() {
+            "builtin.hardware_rgb" => match self.settings.get("command").and_then(|v| v.as_str()) {
+                Some("set_mode") | Some("cycle_mode") => EncoderHoldMode::RgbMode,
+                Some("speed_delta") => EncoderHoldMode::RgbSpeed,
+                Some("hue_delta") => EncoderHoldMode::RgbHue,
+                Some("sat_delta") => EncoderHoldMode::RgbSaturation,
+                _ => EncoderHoldMode::RgbBrightness,
+            },
+            "builtin.hardware_oled" => match self.settings.get("command").and_then(|v| v.as_str()) {
+                Some("cycle_mode") => EncoderHoldMode::OledMode,
+                _ => EncoderHoldMode::OledBrightness,
+            },
+            "builtin.media" => match self.settings.get("command").and_then(|v| v.as_str()) {
+                Some("play_pause") | Some("next") | Some("prev") => EncoderHoldMode::MediaTrack,
+                _ => EncoderHoldMode::SystemVolume,
+            },
+            "builtin.switch_page" => EncoderHoldMode::Page,
+            "builtin.switch_profile" => EncoderHoldMode::Profile,
+            "builtin.soundboard" => {
+                if self.settings.get("stop_all").and_then(|v| v.as_bool()).unwrap_or(false) {
+                    EncoderHoldMode::None
+                } else {
+                    EncoderHoldMode::SoundVolume
+                }
+            }
+            _ => EncoderHoldMode::None,
         }
     }
 
@@ -309,7 +368,7 @@ fn default_oled_brightness() -> u8 {
     85
 }
 fn default_oled_header() -> String {
-    "LAKE 3x3".to_string()
+    "LakeDeck".to_string()
 }
 fn default_oled_lines() -> [String; 3] {
     [
@@ -372,6 +431,17 @@ pub enum RgbMode {
 }
 
 impl RgbMode {
+    pub const ALL: [RgbMode; 8] = [
+        RgbMode::Static,
+        RgbMode::Breathing,
+        RgbMode::Swirl,
+        RgbMode::Rainbow,
+        RgbMode::BreathingRainbow,
+        RgbMode::Knight,
+        RgbMode::DualGradient,
+        RgbMode::Comet,
+    ];
+
     pub fn to_wire_id(&self) -> u8 {
         match self {
             RgbMode::Static => 0,
@@ -384,6 +454,41 @@ impl RgbMode {
             RgbMode::Comet => 7,
         }
     }
+
+    pub fn cycle(&self, delta: i8) -> RgbMode {
+        let len = Self::ALL.len() as isize;
+        let cur = self.to_wire_id() as isize;
+        let step = if delta >= 0 { 1 } else { -1 };
+        let next = (cur + step).rem_euclid(len) as usize;
+        Self::ALL[next].clone()
+    }
+}
+
+pub fn hsv255_to_hex(hue: u8, sat: u8) -> String {
+    let h = (hue as f32 / 255.0) * 6.0;
+    let s = (sat as f32) / 255.0;
+    let c = s;
+    let x = c * (1.0 - ((h % 2.0) - 1.0).abs());
+    let m = 1.0 - c;
+    let (r, g, b) = if h < 1.0 {
+        (c, x, 0.0)
+    } else if h < 2.0 {
+        (x, c, 0.0)
+    } else if h < 3.0 {
+        (0.0, c, x)
+    } else if h < 4.0 {
+        (0.0, x, c)
+    } else if h < 5.0 {
+        (x, 0.0, c)
+    } else {
+        (c, 0.0, x)
+    };
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        ((r + m) * 255.0).round() as u8,
+        ((g + m) * 255.0).round() as u8,
+        ((b + m) * 255.0).round() as u8
+    )
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -850,7 +955,7 @@ impl AppStateData {
                 "Type Greeting",
                 "HELLO",
                 "#22332c",
-                serde_json::json!({"text": "LAKE Macropad 3x3!", "delay_ms": 12, "press_enter": false}),
+                serde_json::json!({"text": "LakeDeck!", "delay_ms": 12, "press_enter": false}),
             )),
         };
         p2.slots[7] = SlotConfig::Action {

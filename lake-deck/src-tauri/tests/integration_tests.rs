@@ -50,7 +50,7 @@ mod tests {
 
         // Verify INFO decoding
         let mut info_payload = vec![1, 3, 3, 1, 128, 0, 64, 0, 24, 1, 1];
-        info_payload.extend_from_slice(b"LAKE Macropad 3x3");
+        info_payload.extend_from_slice(b"LakeDeck");
         let info_frame = encode_frame(EVT_INFO, &info_payload);
         let mut dec2 = FrameDecoder::new();
         let res = dec2.feed(&info_frame);
@@ -62,7 +62,7 @@ mod tests {
                 assert_eq!(i.oled_w, 128);
                 assert_eq!(i.oled_h, 64);
                 assert_eq!(i.led_count, 24);
-                assert_eq!(i.name, "LAKE Macropad 3x3");
+                assert_eq!(i.name, "LakeDeck");
             }
             other => panic!("expected Info, got {other:?}"),
         }
@@ -198,6 +198,7 @@ mod tests {
             active_state: 0,
             settings: json!({"step": 2}),
             long_press: None,
+            encoder_hold: Default::default(),
         };
         store
             .set_slot(0, SlotConfig::Action { action: Box::new(act.clone()) })
@@ -610,12 +611,12 @@ mod tests {
             "TOOLS"
         );
         assert_eq!(
-            resolve_smart_grid_header("LAKE 3x3", "LAKE Default", "MAIN", Some("TOOLS")),
+            resolve_smart_grid_header("LakeDeck", "LAKE Default", "MAIN", Some("TOOLS")),
             "TOOLS"
         );
         assert_eq!(
-            resolve_smart_grid_header("LAKE 3x3", "LAKE Default", "MAIN", None),
-            "LAKE 3x3"
+            resolve_smart_grid_header("LakeDeck", "LAKE Default", "MAIN", None),
+            "LakeDeck"
         );
         assert_eq!(
             resolve_smart_grid_header("{profile}|{page}", "LAKE Default", "PAGE 3", None),
@@ -811,5 +812,345 @@ mod tests {
 
         let (lin_app, _) = pick_release_assets(&assets, "linux", "x86_64");
         assert_eq!(lin_app.unwrap().name, "LAKE.Deck_1.3.0_amd64.AppImage");
+    }
+
+    #[tokio::test]
+    async fn long_press_runs_arbitrary_action_and_avoids_stale_timer_race() {
+        use lake_deck_lib::actions::audio::AudioWorker;
+        use lake_deck_lib::actions::executor::ActionExecutor;
+        use lake_deck_lib::hardware::manager::DeviceManager;
+        use lake_deck_lib::media::animator::DisplayAnimator;
+        use lake_deck_lib::state::models::DeviceModePreference;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(StateStore::init_at_dir(dir.path().to_path_buf()).unwrap());
+        store
+            .update(|st| {
+                st.settings.long_press_ms = 200;
+                st.profiles[0].rgb.enabled = true;
+                st.profiles[0].rgb.val = 80;
+            })
+            .unwrap();
+
+        let lp = ActionInstance::new_builtin(
+            "builtin.hardware_rgb",
+            "RGB Brightness +",
+            "BRI+",
+            "#331e3d",
+            json!({"command": "brightness_delta", "delta": 25}),
+        );
+        let lp_id = lp.id.clone();
+
+        let mut act = ActionInstance::new_builtin(
+            "builtin.hardware_rgb",
+            "RGB Toggle",
+            "RGB",
+            "#331e3d",
+            json!({"command": "toggle"}),
+        );
+        act.long_press = Some(Box::new(lp));
+
+        store
+            .set_slot(0, SlotConfig::Action { action: Box::new(act) })
+            .unwrap();
+
+        // Store lookup/update must reach nested long_press actions (e.g. Multi-Action Switch)
+        assert!(store.find_action_by_context(&lp_id).is_some());
+        store
+            .update_action_by_context(&lp_id, |a| a.active_state = 1)
+            .unwrap();
+        assert_eq!(store.find_action_by_context(&lp_id).unwrap().active_state, 1);
+
+        let devices = DeviceManager::new(DeviceModePreference::Virtual, None, 24);
+        let animator = DisplayAnimator::new(store.clone(), devices.clone());
+        let audio = AudioWorker::start();
+        let ws_hub = PluginWsHub::new(store.clone());
+        let executor = ActionExecutor::new(store.clone(), devices, animator, audio, ws_hub);
+
+        // Rapid tap 1 (50ms) -> release -> tap 2 at t=140ms (stale timer from tap 1 wakes at t=200ms)
+        executor.handle_key_event(0, true);
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        executor.handle_key_event(0, false);
+        tokio::time::sleep(std::time::Duration::from_millis(90)).await;
+        executor.handle_key_event(0, true);
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+        executor.handle_key_event(0, false);
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+
+        assert_eq!(
+            store.active_profile().rgb.val,
+            80,
+            "stale timer from first short tap must NOT fire long press on second tap"
+        );
+        assert!(
+            store.active_profile().rgb.enabled,
+            "two short toggles should return rgb.enabled to true"
+        );
+
+        // Genuine long hold (260ms >= 200ms) executes RGB brightness_delta +25
+        executor.handle_key_event(0, true);
+        tokio::time::sleep(std::time::Duration::from_millis(260)).await;
+        executor.handle_key_event(0, false);
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+
+        assert_eq!(store.active_profile().rgb.val, 105);
+        assert!(
+            store.active_profile().rgb.enabled,
+            "releasing after long press must NOT trigger short press toggle"
+        );
+    }
+
+    #[tokio::test]
+    async fn hold_key_and_rotate_encoder_adjusts_live_and_skips_click() {
+        use lake_deck_lib::actions::audio::AudioWorker;
+        use lake_deck_lib::actions::executor::ActionExecutor;
+        use lake_deck_lib::hardware::manager::DeviceManager;
+        use lake_deck_lib::media::animator::DisplayAnimator;
+        use lake_deck_lib::state::models::{
+            DeviceModePreference, EncoderHoldMode, OledMode, RgbMode,
+        };
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(StateStore::init_at_dir(dir.path().to_path_buf()).unwrap());
+        store
+            .update(|st| {
+                st.settings.long_press_ms = 200;
+                st.profiles[0].rgb.enabled = true;
+                st.profiles[0].rgb.val = 80;
+                st.profiles[0].rgb.mode = RgbMode::Breathing;
+                st.profiles[0].oled.mode = OledMode::SmartGrid;
+            })
+            .unwrap();
+
+        // K0: RGB Toggle (auto -> RgbBrightness) + Long Press that MUST be cancelled when dial turns
+        let mut rgb_key = ActionInstance::new_builtin(
+            "builtin.hardware_rgb",
+            "RGB Toggle",
+            "RGB",
+            "#331e3d",
+            json!({"command": "toggle"}),
+        );
+        rgb_key.long_press = Some(Box::new(ActionInstance::new_builtin(
+            "builtin.hardware_rgb",
+            "Set Static",
+            "STAT",
+            "#331e3d",
+            json!({"command": "set_mode", "mode": "static"}),
+        )));
+        store
+            .set_slot(0, SlotConfig::Action { action: Box::new(rgb_key) })
+            .unwrap();
+
+        // K1: OLED Cycle Mode (auto -> OledMode)
+        store
+            .set_slot(
+                1,
+                SlotConfig::Action {
+                    action: Box::new(ActionInstance::new_builtin(
+                        "builtin.hardware_oled",
+                        "OLED Mode",
+                        "OLED",
+                        "#1d2b3b",
+                        json!({"command": "cycle_mode"}),
+                    )),
+                },
+            )
+            .unwrap();
+
+        // K2: Soundboard Clip (auto -> SoundVolume)
+        let sfx = ActionInstance::new_builtin(
+            "builtin.soundboard",
+            "Airhorn",
+            "SFX",
+            "#3b1d2f",
+            json!({"path": "", "volume": 0.85, "stop_all": false}),
+        );
+        let sfx_id = sfx.id.clone();
+        store
+            .set_slot(2, SlotConfig::Action { action: Box::new(sfx) })
+            .unwrap();
+
+        // K3: Hotkey with explicit override -> RgbHue
+        let mut hue_key = ActionInstance::new_builtin(
+            "builtin.hotkey",
+            "Copy",
+            "COPY",
+            "#1f332c",
+            json!({"combo": "CmdOrCtrl+C"}),
+        );
+        hue_key.encoder_hold = EncoderHoldMode::RgbHue;
+        store
+            .set_slot(3, SlotConfig::Action { action: Box::new(hue_key) })
+            .unwrap();
+
+        let devices = DeviceManager::new(DeviceModePreference::Virtual, None, 24);
+        let animator = DisplayAnimator::new(store.clone(), devices.clone());
+        let audio = AudioWorker::start();
+        let ws_hub = PluginWsHub::new(store.clone());
+        let executor = ActionExecutor::new(store.clone(), devices, animator, audio, ws_hub);
+
+        // Hold K0 (RGB), turn encoder +2 then -1 -> 80 + 24 - 12 = 92; hold past long_press_ms
+        executor.handle_key_event(0, true);
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        executor.handle_encoder_rotate(2);
+        executor.handle_encoder_rotate(-1);
+        tokio::time::sleep(std::time::Duration::from_millis(240)).await;
+        executor.handle_key_event(0, false);
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+
+        assert_eq!(store.active_profile().rgb.val, 92);
+        assert!(
+            store.active_profile().rgb.enabled,
+            "releasing after hold+turn must NOT toggle RGB off"
+        );
+        assert_eq!(
+            store.active_profile().rgb.mode,
+            RgbMode::Breathing,
+            "turning encoder while held must cancel pending long_press"
+        );
+
+        // Hold K1 (OLED Mode) + turn +1 -> CustomText
+        executor.handle_key_event(1, true);
+        executor.handle_encoder_rotate(1);
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        executor.handle_key_event(1, false);
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        assert_eq!(store.active_profile().oled.mode, OledMode::CustomText);
+
+        // Hold K2 (Soundboard) + turn +2 -> volume 0.85 + 0.10 = 0.95
+        executor.handle_key_event(2, true);
+        executor.handle_encoder_rotate(2);
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        executor.handle_key_event(2, false);
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        let vol = store.find_action_by_context(&sfx_id).unwrap().settings["volume"]
+            .as_f64()
+            .unwrap();
+        assert!((vol - 0.95).abs() < 0.001, "expected 0.95, got {vol}");
+
+        // Hold K3 (explicit RgbHue override) + turn +1 -> hue 200 -> 208
+        let prev_hue = store.active_profile().rgb.hue;
+        executor.handle_key_event(3, true);
+        executor.handle_encoder_rotate(1);
+        tokio::time::sleep(std::time::Duration::from_millis(40)).await;
+        executor.handle_key_event(3, false);
+        tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        assert_eq!(store.active_profile().rgb.hue, prev_hue.wrapping_add(8));
+    }
+
+    #[test]
+    fn smart_grid_renders_folder_tab_and_fits_five_char_labels() {
+        use lake_deck_lib::media::renderer::render_oled_smart_grid_with_folders;
+
+        let labels: [String; 9] = [
+            "PREV", "PLAY", "NEXT", "COPY", "PASTE", "UNDO", "WORK", "TOOLS", "PAGE>",
+        ]
+        .map(String::from);
+
+        let frame = render_oled_smart_grid_with_folders(
+            "MAIN",
+            &labels,
+            0,
+            1 << 7,
+            "Press Start 2P",
+            "Press Start 2P",
+        );
+
+        // Folder cell 7 (r=2, c=1): x0 = 43, y0 = 49 -> notched 5x3 tab at top-left
+        assert!(get_oled_pixel(&frame, 43, 49));
+        assert!(get_oled_pixel(&frame, 47, 49));
+        assert!(
+            !get_oled_pixel(&frame, 44, 50),
+            "folder tab interior should stay dark for hollow notch"
+        );
+        // Rightmost column (PAGE>, x0=85..125) must stay inside borders and contain crisp glyphs
+        assert!(get_oled_pixel(&frame, 85, 55)); // left border
+        assert!(get_oled_pixel(&frame, 125, 55)); // right border
+        assert!(!get_oled_pixel(&frame, 84, 55)); // gap between K8 and K9
+        assert!(!get_oled_pixel(&frame, 126, 55)); // outer right margin
+        let mut k9_lit = 0usize;
+        for y in 51..62 {
+            for x in 87..124 {
+                if get_oled_pixel(&frame, x, y) {
+                    k9_lit += 1;
+                }
+            }
+        }
+        assert!(k9_lit > 60, "expected full PAGE> label inside K9, got {k9_lit} lit px");
+
+        if let Ok(dump_path) = std::env::var("LAKE_DUMP_OLED") {
+            let mut img = RgbaImage::from_pixel(128 * 4, 64 * 4, Rgba([5, 6, 10, 255]));
+            for y in 0..64 {
+                let col = if y < 16 {
+                    Rgba([255, 216, 77, 255])
+                } else {
+                    Rgba([79, 212, 255, 255])
+                };
+                for x in 0..128 {
+                    if get_oled_pixel(&frame, x, y) {
+                        for dy in 0..4 {
+                            for dx in 0..4 {
+                                img.put_pixel((x * 4 + dx) as u32, (y * 4 + dy) as u32, col);
+                            }
+                        }
+                    }
+                }
+            }
+            img.save(dump_path).unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn folder_back_release_does_not_trigger_root_slot_action() {
+        use lake_deck_lib::actions::audio::AudioWorker;
+        use lake_deck_lib::actions::executor::ActionExecutor;
+        use lake_deck_lib::hardware::manager::DeviceManager;
+        use lake_deck_lib::media::animator::DisplayAnimator;
+        use lake_deck_lib::state::models::DeviceModePreference;
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(StateStore::init_at_dir(dir.path().to_path_buf()).unwrap());
+        // Put an adjustable RGB toggle (deferred to key_up!) at root K0, and a folder at root K7
+        store
+            .update(|st| {
+                st.profiles[0].rgb.enabled = true;
+            })
+            .unwrap();
+        store
+            .set_slot(
+                0,
+                SlotConfig::Action {
+                    action: Box::new(ActionInstance::new_builtin(
+                        "builtin.hardware_rgb",
+                        "RGB Toggle",
+                        "RGB",
+                        "#331e3d",
+                        json!({"command": "toggle"}),
+                    )),
+                },
+            )
+            .unwrap();
+        let folder = store.create_folder_at(7, "TOOLS").unwrap();
+
+        let devices = DeviceManager::new(DeviceModePreference::Virtual, None, 24);
+        let animator = DisplayAnimator::new(store.clone(), devices.clone());
+        let audio = AudioWorker::start();
+        let ws_hub = PluginWsHub::new(store.clone());
+        let executor = ActionExecutor::new(store.clone(), devices, animator, audio, ws_hub);
+
+        // Enter folder, then tap K0 (auto Back)
+        store.enter_folder(folder.id);
+        assert!(!store.current_breadcrumb().is_empty());
+
+        executor.handle_key_event(0, true);
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+        executor.handle_key_event(0, false);
+        tokio::time::sleep(std::time::Duration::from_millis(60)).await;
+
+        assert!(store.current_breadcrumb().is_empty(), "should have exited folder");
+        assert!(
+            store.active_profile().rgb.enabled,
+            "releasing Back inside folder must NOT trigger root K0 action"
+        );
     }
 }

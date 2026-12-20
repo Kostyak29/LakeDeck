@@ -3,7 +3,8 @@ use crate::hardware::protocol::OLED_FRAME_BYTES;
 use crate::media::dither::rgba_to_1bit_oled;
 use crate::media::renderer::{
     decode_gif_frames, is_gif_source, render_oled_custom_text, render_oled_feedback,
-    render_oled_from_image_source, render_oled_screensaver_frame, render_oled_smart_grid,
+    render_oled_from_image_source, render_oled_screensaver_frame,
+    render_oled_smart_grid_with_folders,
 };
 use crate::state::models::{ImageAdjustments, OledMode, SlotConfig, KEY_COUNT};
 use crate::state::store::StateStore;
@@ -282,6 +283,7 @@ impl DisplayAnimator {
             crumbs.last().map(|(_, fname)| fname.as_str()),
         );
         let slots = self.store.effective_slots();
+        let mut folder_mask = 0u16;
         let labels: [String; KEY_COUNT] = std::array::from_fn(|i| match slots.get(i) {
             Some(SlotConfig::Action { action }) => self
                 .store
@@ -289,13 +291,17 @@ impl DisplayAnimator {
                 .get(&action.id)
                 .and_then(|o| o.title.clone())
                 .unwrap_or_else(|| action.current_visual().title.clone()),
-            Some(SlotConfig::Folder { folder }) => format!("[{}]", folder.name.chars().take(3).collect::<String>()),
+            Some(SlotConfig::Folder { folder }) => {
+                folder_mask |= 1 << i;
+                folder.name.clone()
+            }
             _ => String::new(),
         });
-        render_oled_smart_grid(
+        render_oled_smart_grid_with_folders(
             &hdr,
             &labels,
             self.store.pressed_mask(),
+            folder_mask,
             &prof.oled.font,
             &prof.oled.smart_grid_header_font,
         )
