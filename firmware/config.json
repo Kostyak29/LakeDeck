@@ -1,0 +1,66 @@
+{
+  "rgb": {
+    "enabled": true,
+    "mode": "breathing",
+    "hue": 200,
+    "sat": 235,
+    "val": 80
+  },
+  "oled": {
+    "mode": "auto",
+    "flip": false,
+    "header": "LAKE 3x3",
+    "lines": [
+      "Welcome, LAKE!",
+      "Custom Macropad",
+      "Edit in Studio"
+    ]
+  },
+  "layers": [
+    {
+      "name": "MEDIA",
+      "keys": [
+        {"label": "Prev", "type": "key", "value": "MPRV"},
+        {"label": "Play", "type": "key", "value": "MPLY"},
+        {"label": "Next", "type": "key", "value": "MNXT"},
+        {"label": "Copy", "type": "combo", "value": "LCTRL+C"},
+        {"label": "Pste", "type": "combo", "value": "LCTRL+V"},
+        {"label": "Undo", "type": "combo", "value": "LCTRL+Z"},
+        {"label": "Shot", "type": "combo", "value": "LGUI+LSHIFT+S"},
+        {"label": "Mic",  "type": "combo", "value": "LCTRL+LSHIFT+M"},
+        {"label": "[L1]", "type": "layer", "value": "1"}
+      ],
+      "encoder": {"left": "VOLD", "right": "VOLU", "press": "MUTE"}
+    },
+    {
+      "name": "EDIT",
+      "keys": [
+        {"label": "Cut",  "type": "combo", "value": "LCTRL+K"},
+        {"label": "Del",  "type": "key",   "value": "DEL"},
+        {"label": "Undo", "type": "combo", "value": "LCTRL+Z"},
+        {"label": "Redo", "type": "combo", "value": "LCTRL+LSHIFT+Z"},
+        {"label": "Play", "type": "key",   "value": "SPC"},
+        {"label": "Save", "type": "combo", "value": "LCTRL+S"},
+        {"label": "Zm-",  "type": "key",   "value": "MINS"},
+        {"label": "Zm+",  "type": "key",   "value": "EQL"},
+        {"label": "[L2]", "type": "layer", "value": "2"}
+      ],
+      "encoder": {"left": "LEFT", "right": "RIGHT", "press": "SPC"}
+    },
+    {
+      "name": "RGB",
+      "keys": [
+        {"label": "OnOf", "type": "key",   "value": "RGB_TOG"},
+        {"label": "Swrl", "type": "key",   "value": "RGB_MODE_SWIRL"},
+        {"label": "Brth", "type": "key",   "value": "RGB_MODE_BREATHE"},
+        {"label": "Hue-", "type": "key",   "value": "RGB_HUD"},
+        {"label": "Hue+", "type": "key",   "value": "RGB_HUI"},
+        {"label": "Val+", "type": "key",   "value": "RGB_VAI"},
+        {"label": "Val-", "type": "key",   "value": "RGB_VAD"},
+        {"label": "Lock", "type": "combo", "value": "LGUI+L"},
+        {"label": "[L0]", "type": "layer", "value": "0"}
+      ],
+      "encoder": {"left": "RGB_VAD", "right": "RGB_VAI", "press": "RGB_TOG"}
+    }
+  ]
+}

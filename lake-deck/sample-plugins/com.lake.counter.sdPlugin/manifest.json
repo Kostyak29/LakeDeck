@@ -1,0 +1,28 @@
+{
+  "Name": "LAKE Counter (SDK v2 Demo)",
+  "Author": "LAKE DIY",
+  "Description": "Reference Elgato Stream Deck SDK v2 / OpenActionAPI plugin supporting both Keypad & EC11 Encoder with live SVG icons and Property Inspector.",
+  "Version": "1.0.0",
+  "Icon": "icon.svg",
+  "Category": "LAKE Plugins",
+  "CodePath": "plugin.js",
+  "Nodejs": { "Version": "20" },
+  "PropertyInspectorPath": "pi.html",
+  "SDKVersion": 2,
+  "OS": [
+    { "Platform": "mac", "MinimumVersion": "10.15" },
+    { "Platform": "windows", "MinimumVersion": "10" },
+    { "Platform": "linux", "MinimumVersion": "0" }
+  ],
+  "Actions": [
+    {
+      "UUID": "com.lake.counter.step",
+      "Name": "Pixel Counter",
+      "Icon": "icon.svg",
+      "Tooltip": "Increment counter on press / rotate EC11 encoder; press dial to reset",
+      "Controllers": ["Keypad", "Encoder"],
+      "PropertyInspectorPath": "pi.html",
+      "States": [{ "Image": "icon.svg", "TitleAlignment": "bottom" }]
+    }
+  ]
+}

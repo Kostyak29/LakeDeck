@@ -1,0 +1,80 @@
+[package]
+name = "lake-deck"
+version = "1.2.0"
+description = "Cross-platform desktop studio for LAKE Macropad 3x3 (Stream Deck + OpenActionAPI compatible)"
+authors = ["LAKE DIY"]
+edition = "2021"
+
+[lib]
+name = "lake_deck_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-single-instance = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+dashmap = "6"
+
+serialport = "4"
+crc = "3"
+
+tokio-tungstenite = "0.26"
+futures-util = "0.3"
+axum = "0.8"
+tower-http = { version = "0.6", features = ["cors", "fs"] }
+
+enigo = "0.6"
+
+image = { version = "0.25", features = ["png", "jpeg", "webp", "gif", "bmp"] }
+gif = "0.13"
+resvg = "0.45"
+ab_glyph = "0.2"
+imageproc = "0.25"
+
+rodio = { version = "0.20", default-features = false, features = ["symphonia-all", "wav", "mp3", "vorbis", "flac"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "blocking"] }
+
+zip = "2"
+tempfile = "3"
+base64 = "0.22"
+uuid = { version = "1", features = ["v4", "serde"] }
+chrono = { version = "0.4", features = ["serde"] }
+directories = "6"
+clap = { version = "4", features = ["derive"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+thiserror = "2"
+anyhow = "1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.52", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# Speed up image/font/PNG rendering in `tauri dev` while keeping incremental rebuilds fast
+[profile.dev.package.image]
+opt-level = 2
+[profile.dev.package.ab_glyph]
+opt-level = 2
+[profile.dev.package.imageproc]
+opt-level = 2
+[profile.dev.package.resvg]
+opt-level = 2
+[profile.dev.package.gif]
+opt-level = 2
+[profile.dev.package.flate2]
+opt-level = 2

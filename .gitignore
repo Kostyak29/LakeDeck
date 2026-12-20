@@ -1,0 +1,27 @@
+# OS & editor metadata
+.DS_Store
+._*
+Thumbs.db
+*.lck
+
+# Dependencies & build artifacts
+**/node_modules/
+**/dist/
+lake-deck/src-tauri/target/
+dist-fw/
+
+# Local third-party tools & CAD reference downloads
+tools/
+ref_models/
+
+# KiCad local history
+lake-macropad-3x3/.history/
+
+# Packaged firmware archives (attached to GitHub Releases)
+firmware/*.zip
+
+# Local env / secrets
+.env
+.env.*
+*.pem
+*.key

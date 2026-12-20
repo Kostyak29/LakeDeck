@@ -1,0 +1,1 @@
+{"default":{"identifier":"default","description":"Default permissions for LAKE Deck main window","local":true,"windows":["main"],"permissions":["core:default","core:window:allow-show","core:window:allow-hide","core:window:allow-set-focus","core:window:allow-unminimize","dialog:default","opener:default","autostart:default"]}}
