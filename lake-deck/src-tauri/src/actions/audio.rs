@@ -21,7 +21,8 @@ impl AudioWorker {
         thread::Builder::new()
             .name("lake-audio-worker".to_string())
             .spawn(move || {
-                let mut stream_opt = OutputStream::try_default().ok();
+                // Lazy-init audio device on first Play so idle startups & parallel Windows tests never race WASAPI/COM
+                let mut stream_opt: Option<(OutputStream, rodio::OutputStreamHandle)> = None;
                 let mut sinks: Vec<Sink> = Vec::new();
                 while let Ok(cmd) = rx.recv() {
                     // Clean finished sinks

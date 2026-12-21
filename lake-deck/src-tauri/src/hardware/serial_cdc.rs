@@ -45,6 +45,7 @@ pub struct SerialCdcTransport {
     info: Arc<Mutex<Option<DeviceInfo>>>,
     port_override: Arc<Mutex<Option<String>>>,
     stop: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
     force_reconnect: Arc<AtomicBool>,
     last_pong_seq: Arc<AtomicU64>,
 }
@@ -54,6 +55,7 @@ struct WorkerState {
     info: Arc<Mutex<Option<DeviceInfo>>>,
     port_override: Arc<Mutex<Option<String>>>,
     stop: Arc<AtomicBool>,
+    paused: Arc<AtomicBool>,
     force_reconnect: Arc<AtomicBool>,
     last_pong_seq: Arc<AtomicU64>,
 }
@@ -63,11 +65,20 @@ impl SerialCdcTransport {
         event_tx: broadcast::Sender<HardwareEvent>,
         initial_port_override: Option<String>,
     ) -> Self {
+        Self::start_with_paused(event_tx, initial_port_override, false)
+    }
+
+    pub fn start_with_paused(
+        event_tx: broadcast::Sender<HardwareEvent>,
+        initial_port_override: Option<String>,
+        initially_paused: bool,
+    ) -> Self {
         let (cmd_tx, cmd_rx) = mpsc::channel::<TransportCommand>();
         let connected = Arc::new(AtomicBool::new(false));
         let info = Arc::new(Mutex::new(None));
         let port_override = Arc::new(Mutex::new(initial_port_override));
         let stop = Arc::new(AtomicBool::new(false));
+        let paused = Arc::new(AtomicBool::new(initially_paused));
         let force_reconnect = Arc::new(AtomicBool::new(false));
         let last_pong_seq = Arc::new(AtomicU64::new(0));
 
@@ -76,6 +87,7 @@ impl SerialCdcTransport {
             info: info.clone(),
             port_override: port_override.clone(),
             stop: stop.clone(),
+            paused: paused.clone(),
             force_reconnect: force_reconnect.clone(),
             last_pong_seq: last_pong_seq.clone(),
         };
@@ -93,9 +105,14 @@ impl SerialCdcTransport {
             info,
             port_override,
             stop,
+            paused,
             force_reconnect,
             last_pong_seq,
         }
+    }
+
+    pub fn set_paused(&self, paused: bool) {
+        self.paused.store(paused, Ordering::SeqCst);
     }
 
     pub fn current_info(&self) -> Option<DeviceInfo> {
@@ -115,6 +132,12 @@ impl SerialCdcTransport {
     }
 
     pub fn shutdown(&self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Drop for SerialCdcTransport {
+    fn drop(&mut self) {
         self.stop.store(true, Ordering::SeqCst);
     }
 }
@@ -469,10 +492,16 @@ fn worker_loop(
         info: info_store,
         port_override,
         stop,
+        paused,
         force_reconnect,
         last_pong_seq,
     } = st;
     while !stop.load(Ordering::SeqCst) {
+        if paused.load(Ordering::SeqCst) {
+            while cmd_rx.try_recv().is_ok() {}
+            thread::sleep(Duration::from_millis(200));
+            continue;
+        }
         let ov = port_override.lock().unwrap().clone();
         let ports = candidate_ports_prioritized(ov.as_deref());
         let mut attached = None;

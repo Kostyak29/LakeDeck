@@ -81,7 +81,9 @@ jobs:
         run: npm run build
       - name: Run Rust Tests
         working-directory: lake-deck
-        run: cargo test --manifest-path src-tauri/Cargo.toml
+        env:
+          RUST_BACKTRACE: "1"
+        run: cargo test --manifest-path src-tauri/Cargo.toml -- --nocapture
       - name: Build & Upload Tauri Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: tauri-apps/tauri-action@v0

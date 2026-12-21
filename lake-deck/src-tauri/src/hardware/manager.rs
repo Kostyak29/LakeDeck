@@ -40,7 +40,12 @@ pub struct DeviceManager {
 impl DeviceManager {
     pub fn new(pref: DeviceModePreference, port_override: Option<String>, led_count: u8) -> Arc<Self> {
         let (event_tx, _) = broadcast::channel(256);
-        let serial = SerialCdcTransport::start(event_tx.clone(), port_override);
+        let initially_paused = pref == DeviceModePreference::Virtual;
+        let serial = SerialCdcTransport::start_with_paused(
+            event_tx.clone(),
+            port_override,
+            initially_paused,
+        );
         let virtual_dev = VirtualDeviceTransport::new(event_tx.clone());
         Arc::new(Self {
             serial,
@@ -162,6 +167,7 @@ impl DeviceManager {
     }
 
     pub fn set_mode_pref(&self, pref: DeviceModePreference) {
+        self.serial.set_paused(pref == DeviceModePreference::Virtual);
         *self.mode_pref.write().unwrap() = pref;
         self.emit_status();
     }
