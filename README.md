@@ -2,6 +2,12 @@
 
 DIY 3×3 USB macropad built on **RP2040-Zero**, **SSD1315 128×64 OLED** (yellow top 16 px / blue bottom 48 px), **EC11 rotary encoder**, and a **24-LED WS2812B ring**, paired with the cross-platform **LAKE Deck** desktop studio (Windows / macOS / Linux).
 
+## Quick-Start Tutorial
+
+[![Watch LAKE Deck Tutorial (1:32)](renders/lake-deck-preview.gif)](https://github.com/Kostyak29/LakeDeck/releases/download/v1.3.0/lake-deck-tutorial_en_v01.mp4)
+
+> Click the preview to watch/download the full 1080p tutorial (`1:32`, with sound).
+
 ## Repository Structure
 
 | Path | Description |
