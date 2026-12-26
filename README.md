@@ -6,8 +6,6 @@ DIY 3×3 USB macropad built on **RP2040-Zero**, **SSD1315 128×64 OLED** (yellow
 
 https://github.com/user-attachments/assets/a0a48ea9-96f8-4038-9954-bb4a434792a0
 
-> Need the full 1080p file offline? [Download `lake-deck-tutorial_en_v01.mp4` (`1:32`, 16.4 MB)](https://github.com/Kostyak29/LakeDeck/releases/download/v1.3.0/lake-deck-tutorial_en_v01.mp4) from Release `v1.3.0`.
-
 ## Repository Structure
 
 | Path | Description |
